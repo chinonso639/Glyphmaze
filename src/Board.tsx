@@ -1,0 +1,508 @@
+import React, { memo } from 'react';
+import { StyleSheet, View } from 'react-native';
+import { GameState, Tile, Pickup, moverPos, pulseLit, PULSE_PERIOD, Cube, cubeFiring, CUBE_FIRE, Endless, pathPos, SERPENT_LEN, SERPENT_BITE, wispAlpha } from './engine';
+import { C, Palette } from './theme';
+
+// ---------- effects shared with GameScreen ----------
+export type Fx = {
+  kind: 'burst' | 'sparks';
+  x: number; // cell coords (centre of cell = x + 0.5)
+  y: number;
+  t0: number; // clock time when spawned
+  color: string;
+  big?: boolean;
+  seed: number;
+};
+export type Bolt = { fx: number; fy: number; tx: number; ty: number; end: number | null };
+
+export const FX_LIFE = { burst: 0.28, sparks: 0.4 };
+export const BOLT_FADE = 0.18;
+
+// cheap deterministic hash → 0..1
+export const hash = (a: number, b = 0) => {
+  const v = Math.sin(a * 12.9898 + b * 78.233) * 43758.5453;
+  return v - Math.floor(v);
+};
+
+// rows: only draw this band of rows (the endless maze is far too tall to draw whole).
+// rock: give solid rock a faint fill instead of pure black.
+type Props = { s: GameState; size: number; pal: Palette; clock: number; fx: Fx[]; bolt: Bolt | null; seed: number; rows?: [number, number]; rock?: boolean; tilesVersion?: number };
+
+// Small seeded RNG so rendering stays pure: same frame seed -> same crackle.
+function makeRng(seed: number) {
+  let i = 0;
+  return () => hash(seed, i++);
+}
+type Rng = () => number;
+
+// ---------- a glowing line segment ----------
+function Seg({ ax, ay, bx, by, w, color, glow }: { ax: number; ay: number; bx: number; by: number; w: number; color: string; glow?: string }) {
+  const dx = bx - ax, dy = by - ay;
+  const len = Math.sqrt(dx * dx + dy * dy);
+  if (len < 0.5) return null;
+  return (
+    <View
+      style={{
+        position: 'absolute',
+        left: (ax + bx) / 2 - len / 2, top: (ay + by) / 2 - w / 2,
+        width: len, height: w, borderRadius: w,
+        backgroundColor: color,
+        boxShadow: glow ? `0 0 ${w * 4}px ${glow}` : undefined,
+        transform: [{ rotate: `${Math.atan2(dy, dx)}rad` }],
+      }}
+    />
+  );
+}
+
+// jagged lightning between two pixel points; re-randomised every frame so it crackles
+function lightning(rand: Rng, ax: number, ay: number, bx: number, by: number, size: number, jitter: number, key: string, w: number, color: string, glow: string) {
+  const dx = bx - ax, dy = by - ay;
+  const len = Math.sqrt(dx * dx + dy * dy);
+  const n = Math.max(2, Math.round(len / (size * 0.45)));
+  const px = -dy / (len || 1), py = dx / (len || 1); // perpendicular
+  const pts: [number, number][] = [];
+  for (let i = 0; i <= n; i++) {
+    const k = i / n;
+    const j = i === 0 || i === n ? 0 : (rand() * 2 - 1) * jitter;
+    pts.push([ax + dx * k + px * j, ay + dy * k + py * j]);
+  }
+  return pts.slice(1).map((p, i) => (
+    <Seg key={`${key}${i}`} ax={pts[i][0]} ay={pts[i][1]} bx={p[0]} by={p[1]} w={w} color={color} glow={glow} />
+  ));
+}
+
+// ---------- static walls ----------
+const Walls = memo(function Walls({ tiles, size, pal, y0, y1, rock }: { tiles: Tile[][]; size: number; pal: Palette; y0: number; y1: number; rock?: boolean; version: number }) {
+  const out: React.ReactNode[] = [];
+  const rows = tiles.length;
+  const cols = tiles[0].length;
+  y0 = Math.max(0, y0); y1 = Math.min(rows - 1, y1);
+  const open = (x: number, y: number) => x >= 0 && y >= 0 && x < cols && y < rows && tiles[y][x] !== 'wall' && tiles[y][x] !== 'cube';
+  const edge = Math.max(2, Math.round(size * 0.1));
+  for (let y = y0; y <= y1; y++) {
+    let runStart = -1; // deep rock in endless mode is drawn as one strip per run
+    const flushRun = (x: number) => {
+      if (runStart < 0) return;
+      out.push(<View key={`r${runStart},${y}`} style={{ position: 'absolute', left: runStart * size, top: y * size, width: (x - runStart) * size, height: size, backgroundColor: pal.rock }} />);
+      runStart = -1;
+    };
+    for (let x = 0; x < cols; x++) {
+      const t = tiles[y][x];
+      if (t === 'wall') {
+        const n = open(x, y - 1), s = open(x, y + 1), w = open(x - 1, y), e = open(x + 1, y);
+        const diag = open(x - 1, y - 1) || open(x + 1, y - 1) || open(x - 1, y + 1) || open(x + 1, y + 1);
+        if (!n && !s && !w && !e && !diag) { if (rock && runStart < 0) runStart = x; continue; } // deep rock
+        flushRun(x);
+        const edged = n || s || w || e;
+        out.push(
+          <View
+            key={`w${x},${y}`}
+            style={{
+              position: 'absolute', left: x * size, top: y * size, width: size, height: size,
+              backgroundColor: pal.fill,
+              borderColor: pal.edge,
+              borderTopWidth: n ? edge : 0, borderBottomWidth: s ? edge : 0,
+              borderLeftWidth: w ? edge : 0, borderRightWidth: e ? edge : 0,
+              boxShadow: edged ? `0 0 ${Math.round(size * 0.35)}px ${pal.edge}` : undefined,
+            }}
+          />,
+        );
+      } else {
+        flushRun(x);
+        if (t === 'spike') out.push(<Spikes key={`s${x},${y}`} x={x} y={y} size={size} color={C.spike} glow />);
+      }
+    }
+    flushRun(cols);
+  }
+  return <>{out}</>;
+});
+
+function Spikes({ x, y, size, color, opacity = 1, glow }: { x: number; y: number; size: number; color: string; opacity?: number; glow?: boolean }) {
+  const w = size / 3;
+  return (
+    <View
+      style={{
+        position: 'absolute', left: x * size, top: y * size + size * 0.25, width: size, height: size * 0.6,
+        flexDirection: 'row', alignItems: 'flex-end', opacity,
+        filter: glow ? `drop-shadow(0 0 ${Math.round(size * 0.15)}px ${color})` : undefined,
+      }}
+    >
+      {[0, 1, 2].map((i) => (
+        <View
+          key={i}
+          style={{
+            width: 0, height: 0,
+            borderLeftWidth: w / 2, borderRightWidth: w / 2, borderBottomWidth: size * 0.55,
+            borderLeftColor: 'transparent', borderRightColor: 'transparent', borderBottomColor: color,
+          }}
+        />
+      ))}
+    </View>
+  );
+}
+
+// ---------- spike cube ----------
+// Steel block. While you rest beside it the spikes creep out and it shakes;
+// when it fires, long red spikes stab into all four neighbouring cells.
+function SpikeCube({ c, size, time, leanLimit, accent, jolt }: { c: Cube; size: number; time: number; leanLimit: number; accent: string; jolt: number }) {
+  const firing = cubeFiring(c, time);
+  const k = firing ? 1 : Math.min(1, c.lean / leanLimit);
+  const shake = !firing && k > 0.3 ? (jolt * 2 - 1) * k * size * 0.05 : 0;
+  const d = size * 0.84;
+  const fireAge = time - c.firedAt;
+  const reach = firing ? size * (0.62 * Math.min(1, fireAge / 0.06) * (fireAge > CUBE_FIRE - 0.15 ? (CUBE_FIRE - fireAge) / 0.15 : 1)) : size * 0.2 * k;
+  const spikeColor = firing ? C.spike : k > 0 ? '#ffd0d8' : '#9fb3c8';
+  const sides = [0, 90, 180, 270];
+  return (
+    <View style={{ position: 'absolute', left: c.x * size + shake, top: c.y * size, width: size, height: size }}>
+      {/* spikes: drawn pointing up from the top edge, then rotated to each side */}
+      {sides.map((deg) => (
+        <View key={deg} style={{ position: 'absolute', left: 0, top: 0, width: size, height: size, transform: [{ rotate: `${deg}deg` }] }}>
+          <View
+            style={{
+              position: 'absolute', left: size * 0.14, width: size * 0.72, top: size * 0.1 - reach, height: Math.max(1, reach + 2),
+              flexDirection: 'row', justifyContent: 'space-around', alignItems: 'flex-end',
+              filter: firing ? `drop-shadow(0 0 ${Math.round(size * 0.12)}px ${C.spike})` : undefined,
+            }}
+          >
+            {[0, 1, 2].map((i) => (
+              <View key={i} style={{ width: 0, height: 0, borderLeftWidth: size * 0.1, borderRightWidth: size * 0.1, borderBottomWidth: Math.max(1, reach + 2), borderLeftColor: 'transparent', borderRightColor: 'transparent', borderBottomColor: spikeColor }} />
+            ))}
+          </View>
+        </View>
+      ))}
+      <View
+        style={{
+          position: 'absolute', left: (size - d) / 2, top: (size - d) / 2, width: d, height: d,
+          backgroundColor: '#1b2430', borderWidth: Math.max(2, size * 0.08), borderColor: firing ? '#ffffff' : '#c9d6e3',
+          borderRadius: size * 0.08, alignItems: 'center', justifyContent: 'center',
+          boxShadow: `0 0 ${Math.round(size * (0.25 + k * 0.5))}px ${k > 0 ? C.spike : accent}`,
+        }}
+      >
+        {/* core light turns from the level colour to angry red as it charges */}
+        <View style={{ width: d * 0.36, height: d * 0.36, transform: [{ rotate: '45deg' }], backgroundColor: k > 0 ? C.spike : accent, opacity: 0.5 + 0.5 * k }} />
+      </View>
+    </View>
+  );
+}
+
+// ---------- pickups ----------
+const Pickups = memo(function Pickups({ pickups, size, pal, y0, y1 }: { pickups: (Pickup | null)[][]; size: number; pal: Palette; version: number; y0: number; y1: number }) {
+  const out: React.ReactNode[] = [];
+  pickups.slice(Math.max(0, y0), y1 + 1).forEach((row, i) =>
+    row.forEach((p, x) => {
+      const y = Math.max(0, y0) + i;
+      if (!p) return;
+      const cx = x * size + size / 2, cy = y * size + size / 2;
+      if (p === 'dot') {
+        const d = Math.max(3, Math.round(size * 0.14));
+        out.push(
+          <View key={`${x},${y}`} style={{ position: 'absolute', left: cx - d / 2, top: cy - d / 2, width: d, height: d, backgroundColor: pal.dot, boxShadow: `0 0 ${d * 2}px ${pal.dot}` }} />,
+        );
+      } else if (p === 'coin') {
+        const d = size * 0.5;
+        out.push(
+          <View key={`${x},${y}`} style={{ position: 'absolute', left: cx - d / 2, top: cy - d / 2, width: d, height: d, borderRadius: d / 2, backgroundColor: C.coin, borderWidth: 2, borderColor: '#fff3c4', boxShadow: `0 0 ${d * 0.6}px ${C.coin}` }} />,
+        );
+      } else {
+        out.push(<Star key={`${x},${y}`} cx={cx} cy={cy} size={size * 0.7} glow />);
+      }
+    }),
+  );
+  return <>{out}</>;
+});
+
+export function Star({ cx, cy, size, color = C.star, glow }: { cx: number; cy: number; size: number; color?: string; glow?: boolean }) {
+  // a chunky 4-point sparkle built from overlapping squares
+  const d = size * 0.62;
+  return (
+    <View style={{ position: 'absolute', left: cx - d / 2, top: cy - d / 2, width: d, height: d, filter: glow ? `drop-shadow(0 0 ${Math.round(d * 0.3)}px ${color})` : undefined }}>
+      <View style={{ position: 'absolute', width: d, height: d, backgroundColor: color, transform: [{ rotate: '45deg' }, { scale: 0.8 }] }} />
+      <View style={{ position: 'absolute', width: d, height: d, backgroundColor: color, transform: [{ scaleX: 0.35 }, { scaleY: 1.35 }] }} />
+      <View style={{ position: 'absolute', width: d, height: d, backgroundColor: color, transform: [{ scaleY: 0.35 }, { scaleX: 1.35 }] }} />
+    </View>
+  );
+}
+
+// ---------- board ----------
+export default function Board({ s, size, pal, clock, fx, bolt, seed, rows, rock, tilesVersion = 0 }: Props) {
+  const [y0, y1] = rows ?? [0, s.rows - 1];
+  const inView = (y: number) => y >= y0 - 1 && y <= y1 + 1;
+  const rand = makeRng(seed);
+  const lit = pulseLit(s.time);
+  const phase = s.time % PULSE_PERIOD;
+  const warning = !lit && phase > PULSE_PERIOD / 2 - 0.35; // flicker just before lighting
+  const dyn: React.ReactNode[] = [];
+  const half = size / 2;
+
+  for (let y = Math.max(0, y0); y <= Math.min(s.rows - 1, y1); y++) {
+    for (let x = 0; x < s.cols; x++) {
+      const t = s.tiles[y][x];
+      if (t === 'pulse') {
+        dyn.push(
+          <Spikes key={`p${x},${y}`} x={x} y={y} size={size} glow={lit} color={lit ? C.spike : warning ? '#a0283f' : C.pulseOff} opacity={warning && Math.floor(s.time * 20) % 2 ? 0.5 : 1} />,
+        );
+        // arcs crackle across lit pulse spikes
+        if (lit && rand() < 0.5) {
+          dyn.push(...lightning(rand, x * size + 2, y * size + size * 0.4, x * size + size - 2, y * size + size * 0.4, size, size * 0.15, `pa${x},${y}`, 1.5, '#fff', C.spike));
+        }
+      } else if (t === 'exit') {
+        const pulse = 0.75 + 0.25 * Math.sin(clock * 5);
+        const d = size * 0.85 * pulse;
+        dyn.push(
+          <View key="exit" style={{ position: 'absolute', left: x * size + (size - d) / 2, top: y * size + (size - d) / 2, width: d, height: d, borderWidth: Math.max(2, size * 0.1), borderColor: '#ffffff', boxShadow: `0 0 ${size * 0.5}px ${pal.edge}`, transform: [{ rotate: `${(clock * 90) % 360}deg` }] }}>
+            <View style={{ flex: 1, margin: size * 0.12, backgroundColor: pal.edge, opacity: 0.6 }} />
+          </View>,
+        );
+        if (hash(Math.floor(clock * 10), 3) > 0.6) {
+          const a = hash(Math.floor(clock * 10), 4) * Math.PI * 2;
+          const cx = x * size + half, cy = y * size + half;
+          dyn.push(...lightning(rand, cx, cy, cx + Math.cos(a) * size * 0.7, cy + Math.sin(a) * size * 0.7, size, size * 0.12, 'ex', 1.5, '#fff', pal.edge));
+        }
+      }
+    }
+  }
+
+  // spike cubes
+  s.cubes.forEach((c, i) => {
+    if (!inView(c.y)) return;
+    dyn.push(<SpikeCube key={`cube${i}`} c={c} size={size} time={s.time} leanLimit={s.leanLimit} accent={pal.edge} jolt={rand()} />);
+    if (cubeFiring(c, s.time) && rand() < 0.6) {
+      const cx = c.x * size + half, cy = c.y * size + half;
+      const a = Math.floor(rand() * 4) * (Math.PI / 2);
+      dyn.push(...lightning(rand, cx, cy, cx + Math.cos(a) * size * 1.1, cy + Math.sin(a) * size * 1.1, size, size * 0.15, `ca${i}`, 1.5, '#fff', C.spike));
+    }
+  });
+
+  // drones
+  s.enemies.forEach((e, i) => {
+    if (!inView(e.y)) return;
+    const p = moverPos(e);
+    const d = size * 0.62;
+    const bob = Math.sin(s.time * 8 + i) * size * 0.05;
+    const cx = p.x * size + half, cy = p.y * size + half + bob;
+    dyn.push(
+      <View key={`e${i}`} style={{ position: 'absolute', left: cx - d / 2, top: cy - d / 2, width: d, height: d, alignItems: 'center', justifyContent: 'center' }}>
+        <View style={{ position: 'absolute', width: d * 0.8, height: d * 0.8, backgroundColor: pal.enemy, boxShadow: `0 0 ${d * 0.5}px ${pal.enemy}`, transform: [{ rotate: '45deg' }] }} />
+        <View style={{ width: d * 0.3, height: d * 0.3, backgroundColor: '#000', borderRadius: d }} />
+      </View>,
+    );
+    if (rand() < 0.35) {
+      const a = rand() * Math.PI * 2;
+      dyn.push(...lightning(rand, cx, cy, cx + Math.cos(a) * size * 0.6, cy + Math.sin(a) * size * 0.6, size, size * 0.1, `ea${i}`, 1.5, '#fff', pal.enemy));
+    }
+  });
+
+  // lightning trail from where the slide began to the player
+  if (bolt) {
+    const age = bolt.end === null ? 0 : clock - bolt.end;
+    if (age < BOLT_FADE) {
+      const o = 1 - age / BOLT_FADE;
+      const ax = bolt.fx * size + half, ay = bolt.fy * size + half;
+      const bx = bolt.tx * size + half, by = bolt.ty * size + half;
+      dyn.push(
+        <View key="bolt" style={[StyleSheet.absoluteFill, { opacity: o }]}>
+          {lightning(rand, ax, ay, bx, by, size, size * 0.28, 'b1', Math.max(2, size * 0.07), '#ffffff', pal.edge)}
+          {lightning(rand, ax, ay, bx, by, size, size * 0.4, 'b2', Math.max(1, size * 0.035), pal.edge, pal.edge)}
+        </View>,
+      );
+    }
+  }
+
+  // trail afterimages
+  s.trail.forEach((t, i) => {
+    const k = (i + 1) / (s.trail.length + 1);
+    const d = size * 0.6 * k;
+    dyn.push(
+      <View key={`t${i}`} style={{ position: 'absolute', left: t.x * size + (size - d) / 2, top: t.y * size + (size - d) / 2, width: d, height: d, backgroundColor: '#ffffff', opacity: 0.4 * k, boxShadow: `0 0 ${d}px ${pal.edge}` }} />,
+    );
+  });
+
+  // spawned effects
+  fx.forEach((f, i) => {
+    const age = clock - f.t0;
+    const cx = f.x * size + half, cy = f.y * size + half;
+    if (f.kind === 'burst') {
+      const k = age / FX_LIFE.burst;
+      const d = size * (0.6 + k * (f.big ? 3.5 : 1.8));
+      dyn.push(
+        <View key={`fx${i}`} style={{ position: 'absolute', left: cx - d / 2, top: cy - d / 2, width: d, height: d, borderRadius: d, borderWidth: Math.max(2, size * 0.12 * (1 - k)), borderColor: '#ffffff', opacity: 1 - k, boxShadow: `0 0 ${size * 0.6}px ${f.color}` }} />,
+      );
+      if (k < 0.35) {
+        const c = size * (1.1 - k);
+        dyn.push(<View key={`fxc${i}`} style={{ position: 'absolute', left: cx - c / 2, top: cy - c / 2, width: c, height: c, borderRadius: c, backgroundColor: '#ffffff', opacity: (0.35 - k) * 2.5, boxShadow: `0 0 ${size}px ${f.color}` }} />);
+      }
+    } else {
+      const k = age / FX_LIFE.sparks;
+      const count = f.big ? 14 : 7;
+      for (let j = 0; j < count; j++) {
+        const a = hash(f.seed, j) * Math.PI * 2;
+        const sp = (0.6 + hash(f.seed, j + 50)) * size * (f.big ? 2.2 : 1.1);
+        const r0 = sp * k, r1 = r0 + size * 0.3 * (1 - k);
+        dyn.push(
+          <View key={`fs${i}_${j}`} style={{ position: 'absolute', left: 0, top: 0, opacity: 1 - k }}>
+            <Seg ax={cx + Math.cos(a) * r0} ay={cy + Math.sin(a) * r0} bx={cx + Math.cos(a) * r1} by={cy + Math.sin(a) * r1} w={Math.max(1.5, size * 0.05)} color="#ffffff" glow={f.color} />
+          </View>,
+        );
+      }
+    }
+  });
+
+  // player: stretches while sliding, squashes on impact, flickers white while charged
+  const pp = moverPos(s.player);
+  const dir = s.player.dir;
+  let sx = 1, sy = 1;
+  if (dir) {
+    if (dir.dx) { sx = 1.3; sy = 0.75; } else { sx = 0.75; sy = 1.3; }
+  } else if (s.time - s.bump < 0.12) {
+    sx = 1.18; sy = 1.18;
+  }
+  const d = size * 0.8;
+  const look = dir ?? { dx: 0, dy: 0 };
+  const eye = d * 0.16;
+  const charged = (dir && Math.floor(clock * 30) % 2 === 0) || s.status === 'dead';
+  const pcx = pp.x * size + half, pcy = pp.y * size + half;
+  dyn.push(
+    <View
+      key="player"
+      style={{
+        position: 'absolute', left: pcx - d / 2, top: pcy - d / 2, width: d, height: d,
+        backgroundColor: charged ? '#ffffff' : C.player, borderRadius: d * 0.18,
+        borderBottomWidth: d * 0.12, borderColor: charged ? '#ffd9c9' : C.playerDark,
+        boxShadow: `0 0 ${d * (dir ? 0.9 : 0.45)}px ${dir ? pal.edge : C.player}`,
+        transform: [{ scaleX: sx }, { scaleY: sy }],
+        flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: d * 0.14,
+      }}
+    >
+      {[0, 1].map((i) => (
+        <View key={i} style={{ width: eye, height: eye * 1.6, backgroundColor: '#140600', transform: [{ translateX: look.dx * eye * 0.5 }, { translateY: look.dy * eye * 0.5 }] }} />
+      ))}
+    </View>,
+  );
+  // idle static: little arcs jump off the hero now and then
+  if (!dir && s.status === 'playing' && hash(Math.floor(clock * 9), 1) > 0.78) {
+    const a = hash(Math.floor(clock * 9), 2) * Math.PI * 2;
+    const r = d * 0.5;
+    dyn.push(...lightning(rand, pcx + Math.cos(a) * r, pcy + Math.sin(a) * r, pcx + Math.cos(a) * r * 2.1, pcy + Math.sin(a) * r * 2.1, size, size * 0.12, 'pa', 1.5, '#ffffff', pal.edge));
+  }
+
+  if (s.endless) dyn.push(...chasers(s.endless, s.time, size, rand, y0, y1, s.status === 'playing'));
+
+  // occasional power flicker across the whole maze
+  const f1 = hash(Math.floor(clock * 14));
+  const flicker = f1 > 0.985 ? 0.35 : f1 > 0.96 ? 0.7 : 1;
+
+  return (
+    <View style={{ width: s.cols * size, height: s.rows * size }}>
+      <View style={[StyleSheet.absoluteFill, { opacity: flicker }]}>
+        <Walls tiles={s.tiles} size={size} pal={pal} y0={y0} y1={y1} rock={rock} version={tilesVersion} />
+      </View>
+      <Pickups pickups={s.pickups} size={size} pal={pal} version={s.pickupVersion} y0={y0} y1={y1} />
+      <View style={StyleSheet.absoluteFill} pointerEvents="none">{dyn}</View>
+    </View>
+  );
+}
+
+// ---------- endless climb: the Surge serpent and wisps ----------
+// Where body segment idx is drawn. The part still below the start (negative indices) is drawn
+// squeezed up under the start, so the head shows at the bottom of the maze from the first moment;
+// sink pushes it further down into the rock while it is waking up.
+function drawPos(e: Endless, idx: number, sink: number) {
+  if (idx >= 0) return pathPos(e, idx);
+  const p0 = pathPos(e, 0);
+  return { x: p0.x, y: p0.y - idx * 0.2 + sink };
+}
+const SERPENT = '#ff2e4d';
+const SERPENT_DARK = '#5c0614';
+
+function chasers(e: Endless, time: number, size: number, rand: Rng, y0: number, y1: number, alive: boolean) {
+  const out: React.ReactNode[] = [];
+  const half = size / 2;
+  const sp = e.serpent;
+  const awake = time >= sp.wake;
+  // Before it wakes, the serpent's head pushes up out of the rock under the start,
+  // squirming more as it gets ready; then it crawls out after you.
+  const k = awake ? 1 : Math.max(0, Math.min(1, time / sp.wake));
+  const sink = (1 - k) * 0.3; // how far it is still buried
+  const squirm = awake ? 0 : Math.sin(time * (6 + k * 14)) * 0.1 * k;
+  const pos = (idx: number) => {
+    const q = drawPos(e, idx, sink);
+    return idx < 0 ? { x: q.x + squirm, y: q.y } : q;
+  };
+  {
+    // body: tail first so the head is drawn on top
+    const steps = SERPENT_LEN * 2;
+    for (let j = steps; j >= 0; j--) {
+      const i = j / 2;
+      const q = pos(sp.h - i);
+      if (q.y < y0 - 1 || q.y > y1 + 1) continue;
+      const taper = 1 - (i / SERPENT_LEN) * 0.45;
+      const d = size * (j === 0 ? 0.95 : 0.78 * taper);
+      const cx = q.x * size + half, cy = q.y * size + half;
+      const band = j % 4 < 2;
+      const tail = i > SERPENT_BITE; // harmless part: dimmer, no outline glow
+      out.push(
+        <View
+          key={`sb${j}`}
+          style={{
+            position: 'absolute', left: cx - d / 2, top: cy - d / 2, width: d, height: d, borderRadius: d * 0.3,
+            opacity: tail ? 0.45 + 0.35 * (1 - i / SERPENT_LEN) : 1,
+            backgroundColor: j === 0 ? SERPENT : band ? SERPENT : SERPENT_DARK,
+            borderWidth: Math.max(1, size * 0.06), borderColor: j === 0 ? '#ffd0d8' : '#ff7a8f',
+            boxShadow: j % 4 === 0 || j === 0 ? `0 0 ${size * 0.5}px ${SERPENT}` : undefined,
+          }}
+        />,
+      );
+    }
+    const hq = pos(sp.h);
+    const nq = sp.h < 0 ? { x: hq.x, y: hq.y - 1 } : pathPos(e, sp.h + 0.5);
+    const dx = Math.sign(Math.round((nq.x - hq.x) * 10)), dy = Math.sign(Math.round((nq.y - hq.y) * 10));
+    const hx = hq.x * size + half, hy = hq.y * size + half;
+    if (hq.y >= y0 - 1 && hq.y <= y1 + 1) {
+      // eyes look where it's heading
+      const eye = size * 0.16;
+      [-1, 1].forEach((side) => {
+        const ox = dy !== 0 ? side * size * 0.2 : dx * size * 0.12;
+        const oy = dx !== 0 ? side * size * 0.2 : dy * size * 0.12;
+        out.push(<View key={`se${side}`} style={{ position: 'absolute', left: hx + ox - eye / 2, top: hy + oy - eye / 2, width: eye, height: eye, backgroundColor: '#ffffff', boxShadow: `0 0 ${eye * 2}px #fff` }} />);
+      });
+      // crackling jaws
+      if (rand() < (awake ? 0.7 : 0.25 + 0.5 * k)) {
+        const a = Math.atan2(dy, dx) + (rand() - 0.5) * 1.6;
+        out.push(...lightning(rand, hx, hy, hx + Math.cos(a) * size * 0.9, hy + Math.sin(a) * size * 0.9, size, size * 0.15, 'sj', 1.5, '#fff', SERPENT));
+      }
+    }
+    // arcs jump along the body
+    if (rand() < 0.5) {
+      const i = rand() * SERPENT_LEN;
+      const a = pos(sp.h - i), b = pos(sp.h - i - 2);
+      if (a.y >= y0 - 1 && a.y <= y1 + 1) out.push(...lightning(rand, a.x * size + half, a.y * size + half, b.x * size + half, b.y * size + half, size, size * 0.3, 'sa', 1.5, '#ffffff', SERPENT));
+    }
+  }
+
+  // wisps: cold sparks that drift through the rock toward you
+  e.wisps.forEach((w, i) => {
+    if (w.y < y0 - 2 || w.y > y1 + 2) return;
+    const a = wispAlpha(w, time) * (alive ? 1 : 0.5);
+    const cx = w.x * size + half, cy = w.y * size + half;
+    const wob = Math.sin(time * 6 + w.seed) * size * 0.08;
+    for (let k = 5; k >= 1; k--) {
+      // smoky tail streaming away from the direction of travel
+      const tx = cx + Math.sin(time * 3 + k + w.seed) * size * 0.12 * k, ty = cy + k * size * 0.22;
+      const d = size * (0.55 - k * 0.07);
+      out.push(<View key={`wt${i}_${k}`} style={{ position: 'absolute', left: tx - d / 2, top: ty - d / 2, width: d, height: d, borderRadius: d, backgroundColor: '#0b3a4a', borderWidth: 1, borderColor: '#38e8ff', opacity: a * (0.6 - k * 0.1) }} />);
+    }
+    const d = size * 0.7;
+    out.push(
+      <View key={`w${i}`} style={{ position: 'absolute', left: cx - d / 2 + wob, top: cy - d / 2, width: d, height: d, borderRadius: d, backgroundColor: '#bff8ff', opacity: a, boxShadow: `0 0 ${size * 0.7}px #38e8ff`, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: d * 0.14 }}>
+        <View style={{ width: d * 0.14, height: d * 0.24, backgroundColor: '#003845' }} />
+        <View style={{ width: d * 0.14, height: d * 0.24, backgroundColor: '#003845' }} />
+      </View>,
+    );
+    if (rand() < 0.3 * a) {
+      const ang = rand() * Math.PI * 2;
+      out.push(...lightning(rand, cx, cy, cx + Math.cos(ang) * size * 0.7, cy + Math.sin(ang) * size * 0.7, size, size * 0.1, `wa${i}`, 1.2, '#fff', '#38e8ff'));
+    }
+  });
+  return out;
+}

@@ -1,0 +1,339 @@
+import type { LevelDef } from './levels';
+
+export type Dir = { dx: number; dy: number };
+export const DIRS: Record<'up' | 'down' | 'left' | 'right', Dir> = {
+  up: { dx: 0, dy: -1 },
+  down: { dx: 0, dy: 1 },
+  left: { dx: -1, dy: 0 },
+  right: { dx: 1, dy: 0 },
+};
+
+export type Tile = 'wall' | 'floor' | 'spike' | 'pulse' | 'exit' | 'cube';
+export type Pickup = 'dot' | 'star' | 'coin';
+
+export type Mover = {
+  x: number; // current cell
+  y: number;
+  dir: Dir | null;
+  t: number; // progress 0..1 toward next cell
+};
+
+export type Enemy = Mover & { speed: number };
+
+// Spike cube: a block you can stop against. Rest next to it for longer than the
+// level's lean limit and spikes shoot out of all four sides for CUBE_FIRE seconds.
+export type Cube = { x: number; y: number; lean: number; firedAt: number; limit?: number }; // limit overrides the level's lean limit
+
+// Things that happened this frame, for sound and visual effects.
+export type GameEvent = {
+  type: 'slide' | 'bump' | 'dot' | 'star' | 'coin' | 'die' | 'win' | 'cube';
+  x: number;
+  y: number;
+  dir?: Dir;
+};
+
+export type GameState = {
+  cols: number;
+  rows: number;
+  tiles: Tile[][];
+  pickups: (Pickup | null)[][];
+  player: Mover;
+  queued: Dir | null;
+  enemies: Enemy[];
+  cubes: Cube[];
+  leanLimit: number; // seconds you can rest beside a spike cube
+  totalDots: number;
+  dots: number;
+  stars: number;
+  coins: number;
+  time: number;
+  status: 'playing' | 'dead' | 'won';
+  trail: { x: number; y: number }[];
+  pickupVersion: number; // bumps whenever a pickup is taken
+  bump: number; // time of last wall hit, for squash effect
+  slideFrom: { x: number; y: number } | null; // where the current slide began
+  events: GameEvent[];
+  endless?: Endless; // only in the endless climb
+};
+
+// ---- endless climb: the Surge serpent and wisps ----
+// The serpent crawls along the exact cells the player has passed through. It is slow
+// while close behind, and speeds up the further it falls back, so stopping is what gets you caught.
+export type Serpent = { h: number; wake: number }; // h: head position as an index into path
+export type Wisp = { x: number; y: number; born: number; seed: number };
+export type Endless = {
+  path: { x: number; y: number }[];
+  serpent: Serpent;
+  wisps: Wisp[];
+  nextWisp: number;
+  startY: number;
+  height: number; // best rows climbed
+  wispSeed: number;
+  killer?: 'serpent' | 'wisp';
+};
+
+export const SERPENT_LEN = 14; // body cells drawn behind the head
+export const SERPENT_BITE = 3; // the head and this many cells behind it are deadly; the tail is not
+export const SERPENT_WAKE = 2.5; // seconds before it starts crawling
+export const SERPENT_START = -5; // head starts this many cells below the start, inside the rock
+export const WISP_LIFE = 13; // seconds; harmless while fading in/out
+export const WISP_FADE = 1;
+export const WISP_SPEED = 1.35;
+
+export function serpentSpeed(e: Endless) {
+  const base = Math.min(2.4 + e.height * 0.012, 7);
+  const gap = e.path.length - 1 - e.serpent.h;
+  return base + Math.max(0, gap - 20) * 0.4;
+}
+
+// position along the path at (fractional) index i; negative indices come up from below the start
+export function pathPos(e: Endless, i: number) {
+  const P = e.path;
+  if (i <= 0) return { x: P[0].x, y: P[0].y - Math.min(i, 0) };
+  const a = Math.floor(i);
+  if (a >= P.length - 1) return { x: P[P.length - 1].x, y: P[P.length - 1].y };
+  const f = i - a;
+  return { x: P[a].x + (P[a + 1].x - P[a].x) * f, y: P[a].y + (P[a + 1].y - P[a].y) * f };
+}
+
+export function wispAlpha(w: Wisp, time: number) {
+  const age = time - w.born;
+  return Math.max(0, Math.min(1, age / WISP_FADE, (WISP_LIFE - age) / WISP_FADE));
+}
+
+export const PLAYER_SPEED = 20; // cells / second
+export const ENEMY_SPEED = 3.2;
+export const PULSE_PERIOD = 2.4; // seconds; lit for the second half
+export const CUBE_FIRE = 1.2; // seconds the cube's spikes stay out
+export const DEFAULT_LEAN = 1.5;
+
+export function cubeFiring(c: Cube, time: number) {
+  return time - c.firedAt < CUBE_FIRE;
+}
+
+export function pulseLit(time: number) {
+  return time % PULSE_PERIOD > PULSE_PERIOD / 2;
+}
+
+export function parseLevel(def: LevelDef): GameState {
+  const rows = def.map.length;
+  const cols = Math.max(...def.map.map((r) => r.length));
+  const tiles: Tile[][] = [];
+  const pickups: (Pickup | null)[][] = [];
+  const enemies: Enemy[] = [];
+  const cubes: Cube[] = [];
+  let player: Mover = { x: 1, y: 1, dir: null, t: 0 };
+  let totalDots = 0;
+
+  for (let y = 0; y < rows; y++) {
+    const tr: Tile[] = [];
+    const pr: (Pickup | null)[] = [];
+    for (let x = 0; x < cols; x++) {
+      const ch = def.map[y][x] ?? '#';
+      let tile: Tile = 'floor';
+      let pick: Pickup | null = null;
+      switch (ch) {
+        case '#': tile = 'wall'; break;
+        case '.': pick = 'dot'; totalDots++; break;
+        case '*': pick = 'star'; break;
+        case 'c': pick = 'coin'; break;
+        case '^': tile = 'spike'; break;
+        case 'x': tile = 'pulse'; break;
+        case 'E': tile = 'exit'; break;
+        case 'B': tile = 'cube'; cubes.push({ x, y, lean: 0, firedAt: -99 }); break;
+        case 'S': player = { x, y, dir: null, t: 0 }; break;
+        case 'h': enemies.push({ x, y, dir: DIRS.right, t: 0, speed: ENEMY_SPEED }); break;
+        case 'v': enemies.push({ x, y, dir: DIRS.down, t: 0, speed: ENEMY_SPEED }); break;
+      }
+      tr.push(tile);
+      pr.push(pick);
+    }
+    tiles.push(tr);
+    pickups.push(pr);
+  }
+
+  return {
+    cols, rows, tiles, pickups, player, enemies, cubes, leanLimit: def.lean ?? DEFAULT_LEAN, totalDots,
+    queued: null, dots: 0, stars: 0, coins: 0, time: 0,
+    status: 'playing', trail: [], pickupVersion: 0, bump: -1, slideFrom: null, events: [],
+  };
+}
+
+export function isWall(s: GameState, x: number, y: number) {
+  return x < 0 || y < 0 || x >= s.cols || y >= s.rows || s.tiles[y][x] === 'wall' || s.tiles[y][x] === 'cube';
+}
+
+export function moverPos(m: Mover) {
+  if (!m.dir) return { x: m.x, y: m.y };
+  return { x: m.x + m.dir.dx * m.t, y: m.y + m.dir.dy * m.t };
+}
+
+export function swipe(s: GameState, dir: Dir) {
+  if (s.status !== 'playing') return;
+  if (s.player.dir) {
+    s.queued = dir; // buffer one move while sliding
+    return;
+  }
+  tryStart(s, dir);
+}
+
+function tryStart(s: GameState, dir: Dir) {
+  const p = s.player;
+  if (isWall(s, p.x + dir.dx, p.y + dir.dy)) return;
+  p.dir = dir;
+  s.slideFrom = { x: p.x, y: p.y };
+  s.events.push({ type: 'slide', x: p.x, y: p.y, dir });
+  p.t = 0;
+}
+
+function enterCell(s: GameState) {
+  const { x, y } = s.player;
+  const pick = s.pickups[y][x];
+  if (pick) {
+    s.pickups[y][x] = null;
+    s.pickupVersion++;
+    s.events.push({ type: pick, x, y });
+    if (pick === 'dot') s.dots++;
+    else if (pick === 'star') s.stars++;
+    else s.coins++;
+  }
+  const tile = s.tiles[y][x];
+  if (tile === 'spike' || (tile === 'pulse' && pulseLit(s.time)) || nextToFiringCube(s, x, y)) die(s);
+  else if (tile === 'exit') { s.status = 'won'; s.events.push({ type: 'win', x, y }); }
+}
+
+function adjacent(c: Cube, x: number, y: number) {
+  return Math.abs(c.x - x) + Math.abs(c.y - y) === 1;
+}
+
+function nextToFiringCube(s: GameState, x: number, y: number) {
+  return s.cubes.some((c) => cubeFiring(c, s.time) && adjacent(c, x, y));
+}
+
+function die(s: GameState) {
+  s.status = 'dead';
+  s.events.push({ type: 'die', x: s.player.x, y: s.player.y });
+}
+
+export function step(s: GameState, dt: number) {
+  if (s.status !== 'playing') return;
+  dt = Math.min(dt, 0.05);
+  s.time += dt;
+
+  // --- player ---
+  const p = s.player;
+  if (p.dir) {
+    p.t += PLAYER_SPEED * dt;
+    while (p.dir && p.t >= 1) {
+      p.x += p.dir.dx;
+      p.y += p.dir.dy;
+      p.t -= 1;
+      s.trail.push({ x: p.x, y: p.y });
+      s.endless?.path.push({ x: p.x, y: p.y });
+      if (s.trail.length > 5) s.trail.shift();
+      enterCell(s);
+      if (s.status !== 'playing') { p.dir = null; p.t = 0; return; }
+      if (isWall(s, p.x + p.dir.dx, p.y + p.dir.dy)) {
+        s.events.push({ type: 'bump', x: p.x, y: p.y, dir: p.dir });
+        p.dir = null;
+        p.t = 0;
+        s.bump = s.time;
+        s.slideFrom = null;
+        if (s.queued) { const q = s.queued; s.queued = null; tryStart(s, q); }
+      }
+    }
+  } else if (s.trail.length) {
+    s.trail.shift();
+  }
+
+  // standing on pulse spikes when they light up
+  if (!p.dir && s.tiles[p.y][p.x] === 'pulse' && pulseLit(s.time)) {
+    die(s);
+    return;
+  }
+
+  // --- spike cubes: the lean timer fills while you rest beside one ---
+  for (const c of s.cubes) {
+    const resting = !p.dir && adjacent(c, p.x, p.y);
+    if (resting && !cubeFiring(c, s.time)) {
+      c.lean += dt;
+      if (c.lean >= (c.limit ?? s.leanLimit)) {
+        c.lean = 0;
+        c.firedAt = s.time;
+        s.events.push({ type: 'cube', x: c.x, y: c.y });
+      }
+    } else if (!resting) {
+      c.lean = 0;
+    }
+  }
+  if (!p.dir && nextToFiringCube(s, p.x, p.y)) {
+    die(s);
+    return;
+  }
+
+  // --- enemies: patrol back and forth, turning at walls ---
+  for (const e of s.enemies) {
+    if (!e.dir) continue;
+    if (isWall(s, e.x + e.dir.dx, e.y + e.dir.dy)) {
+      e.dir = { dx: -e.dir.dx, dy: -e.dir.dy };
+      if (isWall(s, e.x + e.dir.dx, e.y + e.dir.dy)) continue;
+    }
+    e.t += e.speed * dt;
+    if (e.t >= 1) {
+      e.x += e.dir.dx;
+      e.y += e.dir.dy;
+      e.t -= 1;
+      if (isWall(s, e.x + e.dir.dx, e.y + e.dir.dy)) {
+        e.dir = { dx: -e.dir.dx, dy: -e.dir.dy };
+        e.t = 0;
+      }
+    }
+  }
+
+  const pp = moverPos(p);
+  if (s.endless && stepEndless(s, s.endless, dt, pp)) { die(s); return; }
+
+  // --- collisions ---
+  for (const e of s.enemies) {
+    const ep = moverPos(e);
+    if (Math.abs(ep.x - pp.x) < 0.6 && Math.abs(ep.y - pp.y) < 0.6) {
+      die(s);
+      return;
+    }
+  }
+}
+
+export function starRating(stars: number) {
+  return Math.max(0, Math.min(3, stars));
+}
+
+// Moves the serpent and wisps; returns true if one of them got the player.
+function stepEndless(s: GameState, e: Endless, dt: number, pp: { x: number; y: number }) {
+  e.height = Math.max(e.height, e.startY - s.player.y);
+  const sp = e.serpent;
+  if (s.time >= sp.wake) {
+    sp.h = Math.min(sp.h + serpentSpeed(e) * dt, e.path.length - 1);
+    for (let i = 0; i <= SERPENT_BITE; i += 0.5) {
+      const q = pathPos(e, sp.h - i);
+      if (Math.abs(q.x - pp.x) < 0.65 && Math.abs(q.y - pp.y) < 0.65) { e.killer = 'serpent'; return true; }
+    }
+  }
+  // wisps drift straight through the rock toward you, then fade away
+  if (e.height > 40 && s.time >= e.nextWisp) {
+    const r = (k: number) => { const v = Math.sin(e.wispSeed * 12.9898 + k * 78.233) * 43758.5453; return v - Math.floor(v); };
+    e.wispSeed++;
+    const side = r(1) < 0.5 ? -1 : 1;
+    // they drift in from the left or right edge, around your height
+    e.wisps.push({ x: side < 0 ? -1.5 : s.cols + 0.5, y: Math.min(s.rows - 2, s.player.y - 3 + Math.floor(r(2) * 7)), born: s.time, seed: e.wispSeed });
+    e.nextWisp = s.time + Math.max(7, 17 - e.height / 60) + r(3) * 4;
+  }
+  e.wisps = e.wisps.filter((w) => s.time - w.born < WISP_LIFE);
+  for (const w of e.wisps) {
+    const dx = pp.x - w.x, dy = pp.y - w.y;
+    const d = Math.hypot(dx, dy) || 1;
+    w.x += (dx / d) * WISP_SPEED * dt;
+    w.y += (dy / d) * WISP_SPEED * dt;
+    if (wispAlpha(w, s.time) >= 1 && Math.abs(dx) < 0.55 && Math.abs(dy) < 0.55) { e.killer = 'wisp'; return true; }
+  }
+  return false;
+}

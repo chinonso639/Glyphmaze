@@ -1,0 +1,68 @@
+// Synthesizes the game's electric sound effects into assets/sounds/*.wav.
+// Run: node scripts/make-sounds.mjs
+import { writeFileSync } from 'node:fs';
+const SR = 22050;
+let seed = 7;
+const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 2 - 1;
+
+function wav(name, dur, fn) {
+  const n = Math.floor(SR * dur);
+  const buf = Buffer.alloc(44 + n * 2);
+  buf.write('RIFF', 0); buf.writeUInt32LE(36 + n * 2, 4); buf.write('WAVE', 8);
+  buf.write('fmt ', 12); buf.writeUInt32LE(16, 16); buf.writeUInt16LE(1, 20); buf.writeUInt16LE(1, 22);
+  buf.writeUInt32LE(SR, 24); buf.writeUInt32LE(SR * 2, 28); buf.writeUInt16LE(2, 32); buf.writeUInt16LE(16, 34);
+  buf.write('data', 36); buf.writeUInt32LE(n * 2, 40);
+  const ph = [0, 0, 0];
+  for (let i = 0; i < n; i++) {
+    const t = i / SR, k = t / dur;
+    const v = Math.max(-1, Math.min(1, fn(t, k, (f, j = 0) => (ph[j] = (ph[j] + f / SR) % 1))));
+    const fade = Math.min(1, (n - i) / (SR * 0.004)); // no click at the end
+    buf.writeInt16LE(Math.round(v * fade * 32000), 44 + i * 2);
+  }
+  writeFileSync(`assets/sounds/${name}.wav`, buf);
+}
+const saw = (p) => p * 2 - 1;
+const sq = (p) => (p < 0.5 ? 1 : -1);
+const crush = (v, bits) => Math.round(v * bits) / bits;
+// crackle: sparse random spikes, like arcing electricity
+const crackle = (amt) => (Math.abs(rnd()) > 1 - amt ? rnd() : 0);
+
+// slide: a quick descending zap with crackle
+wav('zap', 0.2, (t, k, osc) => {
+  const f = 1400 * Math.pow(0.12, k);
+  const env = Math.pow(1 - k, 1.6);
+  return crush(0.45 * saw(osc(f)) + 0.35 * crackle(0.25), 6) * env * 0.8;
+});
+// bump: short low buzz + click when hitting a wall
+wav('bump', 0.11, (t, k, osc) => {
+  const env = Math.pow(1 - k, 3);
+  return (0.6 * sq(osc(70 + 60 * (1 - k))) + 0.4 * rnd() * (k < 0.15 ? 1 : 0)) * env * 0.6;
+});
+// dot: tiny bright blip
+wav('dot', 0.05, (t, k, osc) => sq(osc(1500 + 900 * k)) * (1 - k) * 0.22);
+// star: buzzy rising arpeggio
+wav('star', 0.36, (t, k, osc) => {
+  const notes = [880, 1175, 1568, 2093];
+  const f = notes[Math.min(3, Math.floor(k * 4))];
+  return (0.5 * sq(osc(f)) + 0.15 * crackle(0.1)) * (1 - k * 0.7) * 0.4;
+});
+// coin: two-tone ping
+wav('coin', 0.2, (t, k, osc) => sq(osc(k < 0.35 ? 988 : 1319)) * (1 - k) * 0.3);
+// death: big electric short-circuit
+wav('die', 0.7, (t, k, osc) => {
+  const f = 220 * Math.pow(0.2, k) + 40 * Math.sin(t * 90);
+  const env = Math.pow(1 - k, 1.2);
+  return crush(0.45 * saw(osc(f)) + 0.55 * crackle(0.5), 4) * env * 0.85;
+});
+// win: rising power-up surge
+wav('win', 0.8, (t, k, osc) => {
+  const notes = [523, 659, 784, 1047, 1319, 1568];
+  const f = notes[Math.min(5, Math.floor(k * 7))] * (1 + 0.01 * Math.sin(t * 160));
+  return (0.45 * sq(osc(f)) + 0.2 * saw(osc(f * 0.5, 1)) + 0.1 * crackle(0.08)) * Math.min(1, (1 - k) * 3) * 0.4;
+});
+// cube: metallic "shing" as spikes shoot out
+wav('cube', 0.35, (t, k, osc) => {
+  const ring = 0.35 * sq(osc(2350, 0)) + 0.25 * sq(osc(3170, 1)) + 0.2 * saw(osc(180 * (1 - k * 0.5), 2));
+  return (ring + 0.35 * rnd() * (k < 0.12 ? 1 : 0.15)) * Math.pow(1 - k, 2) * 0.55;
+});
+console.log('sounds written');
