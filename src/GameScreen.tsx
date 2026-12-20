@@ -27,6 +27,8 @@ const HUD_H = 56;
 // bar or pulls to refresh, and the browser cancels the touch before the game sees the
 // swipe. touch-action: none hands every swipe on the game screen to the game instead.
 const NO_BROWSER_GESTURES = (Platform.OS === 'web' ? { touchAction: 'none', overscrollBehavior: 'none' } : null) as object | null;
+// Web: keep the scrolling maze on its own GPU layer, so moving the camera doesn't repaint it
+export const GPU_LAYER = (Platform.OS === 'web' ? { willChange: 'transform' } : null) as object | null;
 const TILES_ACROSS = 9; // tile size = screen width / 9
 const MAX_BASIS_W = 560; // on wide desktop windows, size tiles as if the screen were this wide
 const CAM_STIFFNESS = 7; // higher = camera catches up faster
@@ -161,7 +163,7 @@ export default function GameScreen({ index, endless = false, bestHeight = 0, bes
       const now = r.clock;
       const pal = r.world ? paletteFor(r.zone) : paletteFor(index);
       if (r.world) {
-        growWorld(r.world);
+        growWorld(r.world, 2); // at most ~2ms of maze building per frame
         const zone = Math.floor(chunkOfRow(s.player.y) / ZONE_CHUNKS);
         if (zone > r.zone) {
           r.zone = zone;
@@ -347,7 +349,7 @@ export default function GameScreen({ index, endless = false, bestHeight = 0, bes
           swipe(rt.current.s, ax > ay ? (dx > 0 ? DIRS.right : DIRS.left) : dy > 0 ? DIRS.down : DIRS.up);
         }}
       >
-        <View style={{ position: 'absolute', left: 0, top: 0, transform: [{ translateX: -frame.camX }, { translateY: -frame.camY }] }}>
+        <View style={[{ position: 'absolute', left: 0, top: 0, transform: [{ translateX: -frame.camX }, { translateY: -frame.camY }] }, GPU_LAYER]}>
           <Board s={s} size={size} pal={pal} clock={frame.clock} fx={frame.fx} bolt={frame.bolt} seed={frame.seed} rows={rows} rock={!!en} tilesVersion={frame.tilesVersion} />
           {sc && <Popups popups={sc.popups} clock={frame.clock} size={size} />}
         </View>

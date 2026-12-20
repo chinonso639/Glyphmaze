@@ -188,19 +188,28 @@ export function makeChunk(sp: Spec, sx: number, R: () => number): string[] | nul
 }
 
 // The live world: one big GameState that grows upward a chunk at a time.
-export type World = { s: GameState; chunks: number; nextSx: number; seed: number };
+export type World = { s: GameState; chunks: number; nextSx: number; seed: number; attempt: number }; // attempt: next try for the chunk being built
 
 const chunkTop = (k: number) => WORLD_ROWS - CHUNK_H - k * (CHUNK_H - 1);
 export const chunkOfRow = (y: number) => Math.max(0, Math.floor((WORLD_ROWS - CHUNK_H - y + CHUNK_H - 2) / (CHUNK_H - 1)));
 
-export function generateChunk(k: number, sx: number, seed: number) {
+const MAX_ATTEMPTS = 4000;
+
+// One seeded attempt at chunk k (null if it failed a check). Deterministic per attempt,
+// so the attempts can be spread over several frames without changing the result.
+function tryChunk(k: number, sx: number, seed: number, attempt: number) {
   const base = chunkSpec(k);
-  for (let attempt = 0; attempt < 4000; attempt++) {
-    // if a spec turns out to be hard to satisfy, ease off a little rather than stall
-    const ease = Math.floor(attempt / 400);
-    const sp = { ...base, drones: Math.max(0, base.drones - ease), cubes: Math.max(0, base.cubes - ease), slides: Math.max(8, base.slides - ease * 2) };
-    const map = makeChunk(sp, sx, mulberry(seed * 7919 + k * 104729 + attempt));
-    if (map) return { map, lean: base.lean };
+  // if a spec turns out to be hard to satisfy, ease off a little rather than stall
+  const ease = Math.floor(attempt / 400);
+  const sp = { ...base, drones: Math.max(0, base.drones - ease), cubes: Math.max(0, base.cubes - ease), slides: Math.max(8, base.slides - ease * 2) };
+  const map = makeChunk(sp, sx, mulberry(seed * 7919 + k * 104729 + attempt));
+  return map ? { map, lean: base.lean } : null;
+}
+
+export function generateChunk(k: number, sx: number, seed: number) {
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+    const c = tryChunk(k, sx, seed, attempt);
+    if (c) return c;
   }
   throw new Error(`could not build chunk ${k}`);
 }
@@ -216,8 +225,8 @@ export function newWorld(seed: number): World {
     enemies: [], cubes: [], totalDots: 0,
   };
   const sx = 2 + Math.floor(mulberry(seed)() * (W - 4));
-  const w: World = { s, chunks: 0, nextSx: sx, seed };
-  for (let i = 0; i < 3; i++) addChunk(w);
+  const w: World = { s, chunks: 0, nextSx: sx, seed, attempt: 0 };
+  for (let i = 0; i < AHEAD + 1; i++) addChunk(w, generateChunk(i, w.nextSx, seed));
   const startY = chunkTop(0) + CHUNK_H - 2;
   s.player = { x: sx, y: startY, dir: null, t: 0 };
   s.endless = {
@@ -227,12 +236,12 @@ export function newWorld(seed: number): World {
   return w;
 }
 
-function addChunk(w: World) {
+function addChunk(w: World, built: { map: string[]; lean: number }) {
   const k = w.chunks;
   const { s } = w;
   const top = chunkTop(k);
   const last = k === MAX_CHUNKS - 1;
-  const { map, lean } = generateChunk(k, w.nextSx, w.seed);
+  const { map, lean } = built;
   // the bottom row belongs to the chunk below (it holds that chunk's exit opening)
   for (let r = 0; r < CHUNK_H - 1; r++) {
     const y = top + r;
@@ -260,9 +269,22 @@ function addChunk(w: World) {
 }
 
 // Keep at least two chunks of maze above the player. Returns true if the world grew.
-export function growWorld(w: World) {
+const AHEAD = 3; // chunks of maze kept ready above the player
+const now = () => globalThis.performance?.now?.() ?? Date.now();
+
+// Keep chunks of maze ready above the player. Building one can take a few ms, so the game
+// passes a time budget: attempts are spread over frames and only rushed if the player is
+// about to run out of maze. Returns true if the world grew.
+export function growWorld(w: World, budgetMs = Infinity) {
   let grew = false;
-  while (w.chunks < MAX_CHUNKS && chunkOfRow(w.s.player.y) + 2 >= w.chunks) { addChunk(w); grew = true; }
+  const t0 = now();
+  while (w.chunks < MAX_CHUNKS && chunkOfRow(w.s.player.y) + AHEAD >= w.chunks) {
+    const urgent = chunkOfRow(w.s.player.y) + 1 >= w.chunks;
+    if (!urgent && now() - t0 > budgetMs) break;
+    const built = tryChunk(w.chunks, w.nextSx, w.seed, w.attempt++);
+    if (built) { addChunk(w, built); w.attempt = 0; grew = true; }
+    else if (w.attempt >= MAX_ATTEMPTS) throw new Error(`could not build chunk ${w.chunks}`);
+  }
   if (grew) {
     // forget hazards far below: the serpent is down there anyway
     const cut = w.s.player.y + CHUNK_H * 2;

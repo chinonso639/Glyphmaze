@@ -1,5 +1,5 @@
 import React, { memo } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
 import { GameState, Tile, Pickup, moverPos, pulseLit, PULSE_PERIOD, Cube, cubeFiring, CUBE_FIRE, Endless, pathPos, SERPENT_LEN, SERPENT_BITE, wispAlpha } from './engine';
 import { C, Palette } from './theme';
 
@@ -58,7 +58,7 @@ function Seg({ ax, ay, bx, by, w, color, glow }: { ax: number; ay: number; bx: n
 function lightning(rand: Rng, ax: number, ay: number, bx: number, by: number, size: number, jitter: number, key: string, w: number, color: string, glow: string) {
   const dx = bx - ax, dy = by - ay;
   const len = Math.sqrt(dx * dx + dy * dy);
-  const n = Math.max(2, Math.round(len / (size * 0.45)));
+  const n = Math.max(2, Math.round(len / (size * 0.8)));
   const px = -dy / (len || 1), py = dx / (len || 1); // perpendicular
   const pts: [number, number][] = [];
   for (let i = 0; i <= n; i++) {
@@ -69,6 +69,16 @@ function lightning(rand: Rng, ax: number, ay: number, bx: number, by: number, si
   return pts.slice(1).map((p, i) => (
     <Seg key={`${key}${i}`} ax={pts[i][0]} ay={pts[i][1]} bx={p[0]} by={p[1]} w={w} color={color} glow={glow} />
   ));
+}
+
+const BAND_ROWS = 6;
+// Web: walls on their own layer, so the flicker (an opacity change) doesn't repaint them
+const OWN_LAYER = (Platform.OS === 'web' ? { willChange: 'opacity' } : null) as object | null;
+// how many pickups are left in strip b: changes exactly when one of them is taken
+function pickupsLeft(s: GameState, b: number) {
+  let n = 0;
+  for (let y = b * BAND_ROWS; y < Math.min(s.rows, (b + 1) * BAND_ROWS); y++) for (const p of s.pickups[y]) if (p) n++;
+  return n;
 }
 
 // ---------- static walls ----------
@@ -117,7 +127,7 @@ const Walls = memo(function Walls({ tiles, size, pal, y0, y1, rock }: { tiles: T
   return <>{out}</>;
 });
 
-function Spikes({ x, y, size, color, opacity = 1, glow }: { x: number; y: number; size: number; color: string; opacity?: number; glow?: boolean }) {
+const Spikes = memo(function Spikes({ x, y, size, color, opacity = 1, glow }: { x: number; y: number; size: number; color: string; opacity?: number; glow?: boolean }) {
   const w = size / 3;
   return (
     <View
@@ -139,22 +149,28 @@ function Spikes({ x, y, size, color, opacity = 1, glow }: { x: number; y: number
       ))}
     </View>
   );
-}
+});
 
 // ---------- spike cube ----------
 // Steel block. While you rest beside it the spikes creep out and it shakes;
 // when it fires, long red spikes stab into all four neighbouring cells.
-function SpikeCube({ c, size, time, leanLimit, accent, jolt }: { c: Cube; size: number; time: number; leanLimit: number; accent: string; jolt: number }) {
+// The cube's state is worked out by cubeLook() so this component only gets plain numbers:
+// memo() then skips it on every frame where an idle cube looks the same.
+function cubeLook(c: Cube, time: number, leanLimit: number, size: number, jolt: number) {
   const firing = cubeFiring(c, time);
-  const k = firing ? 1 : Math.min(1, c.lean / leanLimit);
-  const shake = !firing && k > 0.3 ? (jolt * 2 - 1) * k * size * 0.05 : 0;
-  const d = size * 0.84;
+  const k = firing ? 1 : Math.round(Math.min(1, c.lean / (c.limit ?? leanLimit)) * 20) / 20;
+  const shake = !firing && k > 0.3 ? Math.round((jolt * 2 - 1) * k * size * 0.05) : 0;
   const fireAge = time - c.firedAt;
-  const reach = firing ? size * (0.62 * Math.min(1, fireAge / 0.06) * (fireAge > CUBE_FIRE - 0.15 ? (CUBE_FIRE - fireAge) / 0.15 : 1)) : size * 0.2 * k;
+  const reach = firing ? Math.round(size * (0.62 * Math.min(1, fireAge / 0.06) * (fireAge > CUBE_FIRE - 0.15 ? (CUBE_FIRE - fireAge) / 0.15 : 1))) : size * 0.2 * k;
+  return { firing, k, shake, reach };
+}
+
+const SpikeCube = memo(function SpikeCube({ x, y, size, accent, firing, k, shake, reach }: { x: number; y: number; size: number; accent: string; firing: boolean; k: number; shake: number; reach: number }) {
+  const d = size * 0.84;
   const spikeColor = firing ? C.spike : k > 0 ? '#ffd0d8' : '#9fb3c8';
   const sides = [0, 90, 180, 270];
   return (
-    <View style={{ position: 'absolute', left: c.x * size + shake, top: c.y * size, width: size, height: size }}>
+    <View style={{ position: 'absolute', left: x * size + shake, top: y * size, width: size, height: size }}>
       {/* spikes: drawn pointing up from the top edge, then rotated to each side */}
       {sides.map((deg) => (
         <View key={deg} style={{ position: 'absolute', left: 0, top: 0, width: size, height: size, transform: [{ rotate: `${deg}deg` }] }}>
@@ -184,7 +200,7 @@ function SpikeCube({ c, size, time, leanLimit, accent, jolt }: { c: Cube; size: 
       </View>
     </View>
   );
-}
+});
 
 // ---------- pickups ----------
 const Pickups = memo(function Pickups({ pickups, size, pal, y0, y1 }: { pickups: (Pickup | null)[][]; size: number; pal: Palette; version: number; y0: number; y1: number }) {
@@ -228,6 +244,10 @@ export function Star({ cx, cy, size, color = C.star, glow }: { cx: number; cy: n
 export default function Board({ s, size, pal, clock, fx, bolt, seed, rows, rock, tilesVersion = 0 }: Props) {
   const [y0, y1] = rows ?? [0, s.rows - 1];
   const inView = (y: number) => y >= y0 - 1 && y <= y1 + 1;
+  // walls and pickups are drawn in strips of rows, each memoised on its own, so scrolling
+  // only draws the strip coming into view and eating a dot only redraws its own strip
+  const bands: number[] = [];
+  for (let b = Math.floor(Math.max(0, y0) / BAND_ROWS); b <= Math.floor(Math.min(s.rows - 1, y1) / BAND_ROWS); b++) bands.push(b);
   const rand = makeRng(seed);
   const lit = pulseLit(s.time);
   const phase = s.time % PULSE_PERIOD;
@@ -266,7 +286,7 @@ export default function Board({ s, size, pal, clock, fx, bolt, seed, rows, rock,
   // spike cubes
   s.cubes.forEach((c, i) => {
     if (!inView(c.y)) return;
-    dyn.push(<SpikeCube key={`cube${i}`} c={c} size={size} time={s.time} leanLimit={s.leanLimit} accent={pal.edge} jolt={rand()} />);
+    dyn.push(<SpikeCube key={`cube${i}`} x={c.x} y={c.y} size={size} accent={pal.edge} {...cubeLook(c, s.time, s.leanLimit, size, rand())} />);
     if (cubeFiring(c, s.time) && rand() < 0.6) {
       const cx = c.x * size + half, cy = c.y * size + half;
       const a = Math.floor(rand() * 4) * (Math.PI / 2);
@@ -303,7 +323,6 @@ export default function Board({ s, size, pal, clock, fx, bolt, seed, rows, rock,
       dyn.push(
         <View key="bolt" style={[StyleSheet.absoluteFill, { opacity: o }]}>
           {lightning(rand, ax, ay, bx, by, size, size * 0.28, 'b1', Math.max(2, size * 0.07), '#ffffff', pal.edge)}
-          {lightning(rand, ax, ay, bx, by, size, size * 0.4, 'b2', Math.max(1, size * 0.035), pal.edge, pal.edge)}
         </View>,
       );
     }
@@ -394,10 +413,14 @@ export default function Board({ s, size, pal, clock, fx, bolt, seed, rows, rock,
 
   return (
     <View style={{ width: s.cols * size, height: s.rows * size }}>
-      <View style={[StyleSheet.absoluteFill, { opacity: flicker }]}>
-        <Walls tiles={s.tiles} size={size} pal={pal} y0={y0} y1={y1} rock={rock} version={tilesVersion} />
+      <View style={[StyleSheet.absoluteFill, { opacity: flicker }, OWN_LAYER]}>
+        {bands.map((b) => (
+          <Walls key={b} tiles={s.tiles} size={size} pal={pal} y0={b * BAND_ROWS} y1={b * BAND_ROWS + BAND_ROWS - 1} rock={rock} version={tilesVersion} />
+        ))}
       </View>
-      <Pickups pickups={s.pickups} size={size} pal={pal} version={s.pickupVersion} y0={y0} y1={y1} />
+      {bands.map((b) => (
+        <Pickups key={b} pickups={s.pickups} size={size} pal={pal} version={pickupsLeft(s, b)} y0={b * BAND_ROWS} y1={b * BAND_ROWS + BAND_ROWS - 1} />
+      ))}
       <View style={StyleSheet.absoluteFill} pointerEvents="none">{dyn}</View>
     </View>
   );
@@ -431,15 +454,15 @@ function chasers(e: Endless, time: number, size: number, rand: Rng, y0: number, 
   };
   {
     // body: tail first so the head is drawn on top
-    const steps = SERPENT_LEN * 2;
+    const steps = SERPENT_LEN;
     for (let j = steps; j >= 0; j--) {
-      const i = j / 2;
+      const i = j;
       const q = pos(sp.h - i);
       if (q.y < y0 - 1 || q.y > y1 + 1) continue;
       const taper = 1 - (i / SERPENT_LEN) * 0.45;
-      const d = size * (j === 0 ? 0.95 : 0.78 * taper);
+      const d = size * (j === 0 ? 0.98 : 0.92 * taper);
       const cx = q.x * size + half, cy = q.y * size + half;
-      const band = j % 4 < 2;
+      const band = j % 2 === 0;
       const tail = i > SERPENT_BITE; // harmless part: dimmer, no outline glow
       out.push(
         <View
@@ -449,7 +472,7 @@ function chasers(e: Endless, time: number, size: number, rand: Rng, y0: number, 
             opacity: tail ? 0.45 + 0.35 * (1 - i / SERPENT_LEN) : 1,
             backgroundColor: j === 0 ? SERPENT : band ? SERPENT : SERPENT_DARK,
             borderWidth: Math.max(1, size * 0.06), borderColor: j === 0 ? '#ffd0d8' : '#ff7a8f',
-            boxShadow: j % 4 === 0 || j === 0 ? `0 0 ${size * 0.5}px ${SERPENT}` : undefined,
+            boxShadow: j === 0 ? `0 0 ${size * 0.6}px ${SERPENT}` : undefined,
           }}
         />,
       );
