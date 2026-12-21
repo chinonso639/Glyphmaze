@@ -2,7 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Star } from './Board';
-import { Btn } from './GameScreen';
+import { Btn, Toggle } from './GameScreen';
+import { Mission, isDone, missionsFor } from './missions';
 import { LEVELS } from './levels';
 import { Progress } from './storage';
 import { fmt } from './hype';
@@ -12,9 +13,13 @@ import { C, paletteFor } from './theme';
 // Set this to true to bring the stage list, stars and CONTINUE button back.
 export const SHOW_STAGES = false;
 
-type Props = { progress: Progress; onPlay: (index: number) => void; onEndless: () => void; onReset: () => void; onToggleSound: () => void };
+type Settings = { sound: boolean; music: boolean; haptics: boolean };
+type Props = {
+  progress: Progress; settings: Settings; onSetting: (k: keyof Settings) => void;
+  onPlay: (index: number) => void; onEndless: () => void; onShop: () => void; onClaim: (m: Mission) => void; onReset: () => void;
+};
 
-export default function MenuScreen({ progress, onPlay, onEndless, onReset, onToggleSound }: Props) {
+export default function MenuScreen({ progress, settings, onSetting, onPlay, onEndless, onShop, onClaim, onReset }: Props) {
   const insets = useSafeAreaInsets();
   const [t, setT] = useState(0);
   useEffect(() => {
@@ -61,6 +66,7 @@ export default function MenuScreen({ progress, onPlay, onEndless, onReset, onTog
           <>
             <Btn label="PLAY" color={C.player} onPress={onEndless} />
             <Text style={[styles.endlessSub, { textAlign: 'center', marginTop: 10 }]}>CLIMB FOREVER · OUTRUN THE SURGE</Text>
+            <Btn label="SHOP" color={C.coin} onPress={onShop} />
           </>
         )}
       </View>
@@ -91,14 +97,50 @@ export default function MenuScreen({ progress, onPlay, onEndless, onReset, onTog
         })}
       </View>}
 
-      <Pressable onPress={onToggleSound} style={styles.soundBtn}>
-        <Text style={styles.soundText}>SOUND: {progress.muted ? 'OFF' : 'ON'}</Text>
-      </Pressable>
+      {!SHOW_STAGES && <Missions progress={progress} onClaim={onClaim} />}
+
+      <View style={styles.settings}>
+        <Toggle label="SOUND" on={settings.sound} onPress={() => onSetting('sound')} />
+        <Toggle label="MUSIC" on={settings.music} onPress={() => onSetting('music')} />
+        <Toggle label="VIBRATION" on={settings.haptics} onPress={() => onSetting('haptics')} />
+      </View>
 
       <Pressable onPress={onReset} style={{ marginTop: 22 }}>
         <Text style={{ color: C.dim, fontSize: 11, letterSpacing: 2, fontWeight: '700' }}>{SHOW_STAGES ? 'RESET PROGRESS' : 'RESET BEST'}</Text>
       </Pressable>
     </ScrollView>
+  );
+}
+
+// today's three missions, with a claim button once one is done
+function Missions({ progress, onClaim }: { progress: Progress; onClaim: (m: Mission) => void }) {
+  const ms = missionsFor(progress.missions);
+  return (
+    <View style={styles.missions}>
+      <Text style={styles.section}>DAILY MISSIONS</Text>
+      {ms.list.map((m) => {
+        const got = Math.min(m.goal, ms.progress[m.id] ?? 0), done = isDone(ms, m), claimed = ms.claimed.includes(m.id);
+        return (
+          <View key={m.id} style={[styles.mission, done && !claimed && { borderColor: C.exit, boxShadow: `0 0 12px ${C.exit}` }]}>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.missionText, claimed && { color: C.dim }]}>{m.text}</Text>
+              <View style={styles.missionBar}>
+                <View style={{ width: `${(got / m.goal) * 100}%`, height: '100%', backgroundColor: done ? C.exit : C.wallEdge }} />
+              </View>
+              <Text style={styles.missionSub}>{m.kind === 'height' ? `${got} / ${m.goal} M` : `${fmt(got)} / ${fmt(m.goal)}`}</Text>
+            </View>
+            {claimed ? (
+              <Text style={[styles.missionSub, { color: C.exit, fontSize: 13 }]}>✓</Text>
+            ) : (
+              <Pressable disabled={!done} onPress={() => onClaim(m)} style={[styles.claim, done ? { backgroundColor: C.coin, borderColor: C.coin } : null]}>
+                <View style={[styles.coin, { width: 11, height: 11, borderWidth: 1.5 }]} />
+                <Text style={[styles.claimText, { color: done ? C.bg : C.coin }]}>{done ? `CLAIM ${m.reward}` : m.reward}</Text>
+              </Pressable>
+            )}
+          </View>
+        );
+      })}
+    </View>
   );
 }
 
@@ -133,6 +175,14 @@ const styles = StyleSheet.create({
   endless: { marginTop: 12, borderWidth: 3, borderColor: C.spike, backgroundColor: '#1a0208', paddingVertical: 10, alignItems: 'center', boxShadow: `0 0 16px ${C.spike}` },
   endlessTitle: { color: '#ffffff', fontSize: 16, fontWeight: '900', letterSpacing: 3, textShadowColor: C.spike, textShadowRadius: 10 },
   endlessSub: { color: '#ff8fa3', fontSize: 11, fontWeight: '800', letterSpacing: 2, marginTop: 2 },
+  settings: { width: 280, marginTop: 24 },
+  missions: { width: 320, maxWidth: '92%', alignItems: 'stretch' },
+  mission: { flexDirection: 'row', alignItems: 'center', gap: 10, borderWidth: 2, borderColor: '#1d3444', backgroundColor: C.panel, padding: 10, marginBottom: 8 },
+  missionText: { color: C.text, fontSize: 12, fontWeight: '900', letterSpacing: 1.5 },
+  missionBar: { height: 5, backgroundColor: '#16263a', marginTop: 6, overflow: 'hidden' },
+  missionSub: { color: C.dim, fontSize: 10, fontWeight: '800', letterSpacing: 1.5, marginTop: 4 },
+  claim: { flexDirection: 'row', alignItems: 'center', gap: 5, borderWidth: 2, borderColor: '#5a4a2a', paddingHorizontal: 9, paddingVertical: 6 },
+  claimText: { fontWeight: '900', fontSize: 12, letterSpacing: 1 },
   soundBtn: { marginTop: 28, borderWidth: 2, borderColor: C.wallEdge, paddingHorizontal: 18, paddingVertical: 10 },
   soundText: { color: C.wallEdge, fontWeight: '900', letterSpacing: 3, fontSize: 13 },
   cellNum: { color: C.text, fontSize: 24, fontWeight: '900' },

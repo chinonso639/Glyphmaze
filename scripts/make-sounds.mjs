@@ -84,4 +84,30 @@ wav('reveal', 0.75, (t, k, osc) => {
   const f = notes[Math.min(5, Math.floor(k * 9))];
   return (0.35 * Math.sin(osc(f) * Math.PI * 2) + 0.2 * sq(osc(f * 2, 1)) * 0.5 + 0.08 * crackle(0.05)) * Math.min(1, (1 - k) * 2) * 0.6;
 });
+// ---- music: two loops of the same length that play together. The danger layer fades in as the Surge closes in.
+const BPM = 128, BEAT = 60 / BPM, BARS = 8, LOOP = BARS * 4 * BEAT;
+const ROOTS = [55, 55, 43.65, 49, 55, 55, 41.2, 49]; // A A F G A A E G (bass, Hz)
+const ARP = [0, 3, 7, 12, 7, 3, 10, 7]; // minor arpeggio, semitones
+wav('music', LOOP, (t, k, osc) => {
+  const beat = t / BEAT, bar = Math.floor(beat / 4) % BARS, root = ROOTS[bar];
+  const sixteenth = Math.floor(beat * 4), sp = (beat * 4) % 1;
+  // pumping bass on the eighths
+  const ep = (beat * 2) % 1;
+  const bass = saw(osc(root * 2, 0)) * Math.pow(1 - ep, 1.5) * 0.35;
+  // glittering arpeggio
+  const n = ARP[sixteenth % 8] + (bar % 4 === 3 ? 2 : 0);
+  const arp = sq(osc(root * 8 * Math.pow(2, n / 12), 1)) * Math.pow(1 - sp, 3) * 0.09;
+  // soft kick on every beat
+  const bp = beat % 1;
+  const kick = Math.sin(2 * Math.PI * (50 + 120 * Math.pow(1 - bp, 8)) * bp * BEAT) * Math.pow(1 - bp, 4) * 0.5;
+  return (bass + arp + kick) * 0.8;
+});
+wav('danger', LOOP, (t, k, osc) => {
+  const beat = t / BEAT, sp = (beat * 4) % 1, bar = Math.floor(beat / 4) % BARS;
+  const hat = rnd() * Math.pow(1 - sp, 10) * 0.25; // fast hi-hats
+  const siren = sq(osc(ROOTS[bar] * 16 * (1 + 0.04 * Math.sin(t * 2 * Math.PI * 4)), 2)) * 0.05; // alarm wobble
+  const bp = (beat * 2) % 1;
+  const snare = (beat % 2) >= 1 && bp < 0.5 ? rnd() * Math.pow(1 - bp * 2, 4) * 0.3 : 0;
+  return crush(hat + siren + snare, 10);
+});
 console.log('sounds written');

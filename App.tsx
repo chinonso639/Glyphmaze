@@ -4,19 +4,33 @@ import { View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import GameScreen from './src/GameScreen';
 import MenuScreen from './src/MenuScreen';
+import ShopScreen from './src/ShopScreen';
+import { setHaptics } from './src/haptics';
 import { LEVELS } from './src/levels';
+import { Mission, RunStats, missionsFor, recordRun } from './src/missions';
+import { setMusicOn } from './src/music';
+import { Skin, runEarnings, skinById } from './src/skins';
 import { EMPTY, Progress, loadProgress, saveProgress } from './src/storage';
 import { setMuted } from './src/sound';
 import { C } from './src/theme';
 
+type Screen = number | 'endless' | 'shop' | null;
+
 export default function App() {
   const [progress, setProgress] = useState<Progress>(EMPTY);
-  const [level, setLevel] = useState<number | 'endless' | null>(null);
+  const [screen, setScreen] = useState<Screen>(null);
 
-  useEffect(() => { loadProgress().then((p) => { setMuted(!!p.muted); setProgress(p); }); }, []);
+  useEffect(() => {
+    loadProgress().then((p) => {
+      setMuted(!!p.muted);
+      setMusicOn(p.music !== false);
+      setHaptics(p.haptics !== false);
+      setProgress(p);
+    });
+  }, []);
 
-  const update = (fn: (p: Progress) => Progress) =>
-    setProgress((p) => { const n = fn(p); saveProgress(n); return n; });
+  const update = useCallback((fn: (p: Progress) => Progress) =>
+    setProgress((p) => { const n = fn(p); saveProgress(n); return n; }), []);
 
   const onWin = useCallback((i: number, stars: number, coins: number) => {
     update((p) => ({
@@ -25,29 +39,62 @@ export default function App() {
       best: { ...p.best, [i]: Math.max(p.best[i] ?? 0, stars) },
       coins: p.coins + coins,
     }));
-  }, []);
+  }, [update]);
 
-  const onEndlessOver = useCallback((height: number, coins: number, score: number) => {
-    update((p) => ({ ...p, bestHeight: Math.max(p.bestHeight ?? 0, height), bestScore: Math.max(p.bestScore ?? 0, score), coins: p.coins + coins }));
-  }, []);
+  const onEndlessOver = useCallback((r: RunStats) => {
+    update((p) => ({
+      ...p,
+      bestHeight: Math.max(p.bestHeight ?? 0, r.height),
+      bestScore: Math.max(p.bestScore ?? 0, r.score),
+      coins: p.coins + runEarnings(r.coins, r.height),
+      missions: recordRun(missionsFor(p.missions), r).state,
+      runs: (p.runs ?? 0) + 1,
+    }));
+  }, [update]);
+
+  const onSeen = useCallback((key: string) => update((p) => ({ ...p, seen: [...new Set([...(p.seen ?? []), key])] })), [update]);
+  const onSpend = useCallback((n: number) => update((p) => ({ ...p, coins: Math.max(0, p.coins - n) })), [update]);
+  const onSetting = useCallback((key: 'sound' | 'music' | 'haptics') => update((p) => {
+    if (key === 'sound') { setMuted(!p.muted); return { ...p, muted: !p.muted }; }
+    if (key === 'music') { const v = p.music === false; setMusicOn(v); return { ...p, music: v }; }
+    const v = p.haptics === false; setHaptics(v); return { ...p, haptics: v };
+  }), [update]);
+  const onBuy = useCallback((s: Skin) => update((p) => (p.coins < s.price || p.owned?.includes(s.id) ? p : { ...p, coins: p.coins - s.price, owned: [...(p.owned ?? []), s.id], skin: s.id })), [update]);
+  const onEquip = useCallback((s: Skin) => update((p) => ({ ...p, skin: s.id })), [update]);
+  const onClaim = useCallback((m: Mission) => update((p) => {
+    const ms = missionsFor(p.missions);
+    if (ms.claimed.includes(m.id) || (ms.progress[m.id] ?? 0) < m.goal) return p;
+    return { ...p, coins: p.coins + m.reward, missions: { ...ms, claimed: [...ms.claimed, m.id] } };
+  }), [update]);
+
+  const settings = { sound: !progress.muted, music: progress.music !== false, haptics: progress.haptics !== false };
 
   return (
     <SafeAreaProvider>
       <View style={{ flex: 1, backgroundColor: C.bg }}>
         <StatusBar style="light" />
-        {level === null ? (
-          <MenuScreen progress={progress} onPlay={setLevel} onEndless={() => setLevel('endless')} onReset={() => update((p) => ({ ...EMPTY, muted: p.muted }))}
-            onToggleSound={() => update((p) => { setMuted(!p.muted); return { ...p, muted: !p.muted }; })}
+        {screen === null ? (
+          <MenuScreen
+            progress={progress} settings={settings} onSetting={onSetting}
+            onPlay={setScreen} onEndless={() => setScreen('endless')} onShop={() => setScreen('shop')} onClaim={onClaim}
+            onReset={() => update((p) => ({ ...p, bestHeight: 0, bestScore: 0 }))}
           />
-        ) : level === 'endless' ? (
-          <GameScreen key="endless" index={0} endless bestHeight={progress.bestHeight ?? 0} bestScore={progress.bestScore ?? 0} onExit={() => setLevel(null)} onWin={onWin} onNext={() => {}} onEndlessOver={onEndlessOver} />
+        ) : screen === 'shop' ? (
+          <ShopScreen progress={progress} onBuy={onBuy} onEquip={onEquip} onBack={() => setScreen(null)} />
+        ) : screen === 'endless' ? (
+          <GameScreen
+            key="endless" index={0} endless bestHeight={progress.bestHeight ?? 0} bestScore={progress.bestScore ?? 0}
+            onExit={() => setScreen(null)} onWin={onWin} onNext={() => {}} onEndlessOver={onEndlessOver}
+            skin={skinById(progress.skin)} seen={progress.seen ?? []} onSeen={onSeen} wallet={progress.coins} onSpend={onSpend}
+            missions={progress.missions} settings={settings} onSetting={onSetting}
+          />
         ) : (
           <GameScreen
-            key={level}
-            index={level}
-            onExit={() => setLevel(null)}
+            key={screen}
+            index={screen}
+            onExit={() => setScreen(null)}
             onWin={onWin}
-            onNext={() => setLevel((l) => (typeof l !== 'number' ? 0 : Math.min(l + 1, LEVELS.length - 1)))}
+            onNext={() => setScreen((l) => (typeof l !== 'number' ? 0 : Math.min(l + 1, LEVELS.length - 1)))}
           />
         )}
       </View>

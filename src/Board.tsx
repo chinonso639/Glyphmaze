@@ -3,12 +3,13 @@ import { Platform, StyleSheet, View } from 'react-native';
 import { GameState, Tile, Pickup, moverPos, pulseLit, PULSE_PERIOD, Cube, cubeFiring, CUBE_FIRE, Endless, pathPos, SERPENT_LEN, SERPENT_BITE, wispAlpha, shielded, shieldLeft, guideLeft } from './engine';
 import { BEACON_COLOR, FRUIT_COLOR } from './hype';
 import { type Stop, trailCells, trailGlow } from './guide';
+import { SKINS, type Skin, skinLook } from './skins';
 import { BOLT_FADE, Bolt, FX_LIFE, Fx, hash } from './frame';
 import { AURA, C, Palette } from './theme';
 
 // rows: only draw this band of rows (the endless maze is far too tall to draw whole).
 // rock: give solid rock a faint fill instead of pure black.
-type Props = { s: GameState; size: number; pal: Palette; clock: number; fx: Fx[]; bolt: Bolt | null; seed: number; rows?: [number, number]; rock?: boolean; tilesVersion?: number; guide?: Stop[] | null };
+type Props = { s: GameState; size: number; pal: Palette; clock: number; fx: Fx[]; bolt: Bolt | null; seed: number; rows?: [number, number]; rock?: boolean; tilesVersion?: number; guide?: Stop[] | null; skin?: Skin };
 
 // Small seeded RNG so rendering stays pure: same frame seed -> same crackle.
 function makeRng(seed: number) {
@@ -249,7 +250,7 @@ export function Star({ cx, cy, size, color = C.star, glow }: { cx: number; cy: n
 }
 
 // ---------- board ----------
-export default function Board({ s, size, pal, clock, fx, bolt, seed, rows, rock, tilesVersion = 0, guide }: Props) {
+export default function Board({ s, size, pal, clock, fx, bolt, seed, rows, rock, tilesVersion = 0, guide, skin }: Props) {
   const [y0, y1] = rows ?? [0, s.rows - 1];
   const inView = (y: number) => y >= y0 - 1 && y <= y1 + 1;
   // walls and pickups are drawn in strips of rows, each memoised on its own, so scrolling
@@ -402,6 +403,7 @@ export default function Board({ s, size, pal, clock, fx, bolt, seed, rows, rock,
   const eye = d * 0.16;
   const charged = (dir && Math.floor(clock * 30) % 2 === 0) || s.status === 'dead';
   const pcx = pp.x * size + half, pcy = pp.y * size + half;
+  const sk = skinLook(skin ?? SKINS[0], clock);
   if (shielded(s)) {
     // immortal: a rainbow force field, blinking as it runs out
     const left = shieldLeft(s);
@@ -421,15 +423,15 @@ export default function Board({ s, size, pal, clock, fx, bolt, seed, rows, rock,
       key="player"
       style={{
         position: 'absolute', left: pcx - d / 2, top: pcy - d / 2, width: d, height: d,
-        backgroundColor: charged ? '#ffffff' : C.player, borderRadius: d * 0.18,
-        borderBottomWidth: d * 0.12, borderColor: charged ? '#ffd9c9' : C.playerDark,
-        boxShadow: `0 0 ${d * (dir ? 0.9 : 0.45)}px ${dir ? pal.edge : C.player}`,
+        backgroundColor: charged ? '#ffffff' : sk.body, borderRadius: d * 0.18,
+        borderBottomWidth: d * 0.12, borderColor: charged ? '#ffd9c9' : sk.dark,
+        boxShadow: `0 0 ${d * (dir ? 0.9 : 0.45)}px ${dir ? pal.edge : sk.glow}`,
         transform: [{ scaleX: sx }, { scaleY: sy }],
         flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: d * 0.14,
       }}
     >
       {[0, 1].map((i) => (
-        <View key={i} style={{ width: eye, height: eye * 1.6, backgroundColor: '#140600', transform: [{ translateX: look.dx * eye * 0.5 }, { translateY: look.dy * eye * 0.5 }] }} />
+        <View key={i} style={{ width: eye, height: eye * 1.6, backgroundColor: sk.eye, transform: [{ translateX: look.dx * eye * 0.5 }, { translateY: look.dy * eye * 0.5 }] }} />
       ))}
     </View>,
   );

@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { newWorld, growWorld, chunkOfRow, chunkTop, WORLD_W } from '../src/endless.ts';
 import { guideRoute } from '../src/guide.ts';
+import { SKINS } from '../src/skins.ts';
 import { DIRS, isWall, moverPos, parseLevel, step, swipe, type Dir, type GameState } from '../src/engine.ts';
 import type { Frame } from '../src/frame.ts';
 import { newScore, updateScore } from '../src/hype.ts';
@@ -39,7 +40,7 @@ const frameOf = (s: GameState, size: number, clock: number, seed: number, more: 
   const p = moverPos(s.player), mid = (v: number, view: number, board: number, eye: number) => (board <= view ? (board - view) / 2 : Math.min(Math.max(v - view * eye, 0), board - view));
   return {
     s, clock, seed, camX: mid((p.x + 0.5) * size, W, s.cols * size, 0.5), camY: mid((p.y + 0.5) * size, H, s.rows * size, s.endless ? 0.62 : 0.5),
-    fx: [], bolt: null, flashA: 0, flashColor: '#fff', viewH: H, zone: 0, tilesVersion: 0, banner: null, score: null, overAge: -1, guide: null, ...more,
+    fx: [], bolt: null, flashA: 0, flashColor: '#fff', viewH: H, zone: 0, tilesVersion: 0, banner: null, score: null, overAge: -1, guide: null, skin: SKINS[0], ...more,
   };
 };
 

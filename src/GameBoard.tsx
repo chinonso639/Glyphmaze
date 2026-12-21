@@ -30,7 +30,7 @@ export default function GameBoard({ frame, size, pal }: Props) {
   return (
     <>
       <View style={[{ position: 'absolute', left: 0, top: 0, transform: [{ translateX: -frame.camX }, { translateY: -frame.camY }] }, GPU_LAYER]}>
-        <Board s={s} size={size} pal={pal} clock={frame.clock} fx={frame.fx} bolt={frame.bolt} seed={frame.seed} rows={rows} rock={!!en} tilesVersion={frame.tilesVersion} guide={frame.guide} />
+        <Board s={s} size={size} pal={pal} clock={frame.clock} fx={frame.fx} bolt={frame.bolt} seed={frame.seed} rows={rows} rock={!!en} tilesVersion={frame.tilesVersion} guide={frame.guide} skin={frame.skin} />
         {sc && <Popups popups={sc.popups} clock={frame.clock} size={size} />}
       </View>
       {surge > 0.05 && status === 'playing' && (

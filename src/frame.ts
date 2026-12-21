@@ -1,7 +1,15 @@
 // What one frame of the game looks like: made by GameScreen's loop, drawn by GameBoard.
 import type { GameState } from './engine';
 import type { Stop } from './guide';
+import type { Skin } from './skins';
+import type { Mission } from './missions';
 import type { Score } from './hype';
+
+// the game screen's own state, for its overlays (pause, power-up card, tutorial tip, revive, results)
+export type FrameUi = {
+  paused: boolean; card: 'fruit' | 'beacon' | null; tip: { i: number; t0: number; dir: 'UP' | 'LEFT' | 'RIGHT' | 'DOWN' } | null;
+  phase: 'playing' | 'revive' | 'over'; reviveAt: number; result: { earned: number; done: Mission[] } | null;
+};
 
 // ---------- effects shared by the game loop and both renderers ----------
 export type Fx = {
@@ -41,6 +49,8 @@ export type Frame = {
   score: (Omit<Score, 'queue'> & { comboSince: number; popAge: number }) | null;
   overAge: number;
   guide: Stop[] | null; // Path Beacon trail: the stops of the route up, from the player
+  skin: Skin;
+  ui?: FrameUi;
 };
 
 // how close the serpent is: 0 = far behind, 1 = on your tail

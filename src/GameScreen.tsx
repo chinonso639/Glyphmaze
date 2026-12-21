@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { AppState, Platform, Pressable, Share, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Star } from './Board';
-import { DIRS, Dir, GUIDE_TIME, GameState, MAX_FRAME, SHIELD_TIME, guideLeft, guiding, moverPos, parseLevel, shieldLeft, shielded, step, swipe } from './engine';
+import { Beacon, Berry, Star } from './Board';
+import { DIRS, Dir, GUIDE_TIME, GameState, isWall, MAX_FRAME, SERPENT_WAKE, SHIELD_TIME, guideLeft, guiding, moverPos, parseLevel, shieldLeft, shielded, step, swipe } from './engine';
 import { Stop, guideRoute } from './guide';
 import { World, WORLD_W, chunkOfRow, chunkTop, growWorld, newWorld } from './endless';
 import { BOLT_FADE, Bolt, FX_LIFE, Frame, Fx, surgeOf } from './frame';
@@ -10,6 +10,10 @@ import GameBoard, { BoardHandle, DRAWS_DIRECTLY } from './GameBoard';
 import { BEACON_COLOR, FRUIT_COLOR, Score, fmt, newScore, updateScore } from './hype';
 import { ComboBadge, FinalScore, ScoreCounter } from './HypeFx';
 import { LEVELS } from './levels';
+import { buzz } from './haptics';
+import { Mission, MissionState, RunStats, missionsFor, recordRun } from './missions';
+import { resumeMusic, setIntensity, startMusic, stopMusic } from './music';
+import { REVIVE_COST, SKINS, Skin, runEarnings } from './skins';
 import { playSound } from './sound';
 import { C, paletteFor } from './theme';
 
@@ -21,8 +25,34 @@ type Props = {
   onExit: () => void;
   onWin: (index: number, stars: number, coins: number) => void;
   onNext: () => void;
-  onEndlessOver?: (height: number, coins: number, score: number) => void;
+  onEndlessOver?: (stats: RunStats) => void;
+  // endless extras
+  skin?: Skin;
+  seen?: string[]; // tips already shown
+  onSeen?: (key: string) => void;
+  wallet?: number; // coins to spend on a revive
+  onSpend?: (coins: number) => void;
+  missions?: MissionState;
+  settings?: { sound: boolean; music: boolean; haptics: boolean };
+  onSetting?: (key: 'sound' | 'music' | 'haptics') => void;
 };
+
+// Where people can play: shown in the share message.
+export const SHARE_URL = 'https://claude.ai/artifact/N54Cx5WGVbYUkJbC8jn79m';
+const REVIVE_WAIT = 5; // seconds to decide on a revive
+
+// First-run tutorial: a hint for each step, shown until the condition moves it on
+const TIPS = [
+  { text: 'SWIPE TO SLIDE', sub: 'SWIPE ANYWHERE ON THE SCREEN' }, // the way to swipe is added on
+  { text: 'YOU SLIDE UNTIL YOU HIT A WALL', sub: 'NOW SWIPE ANOTHER WAY' },
+  { text: 'KEEP CLIMBING!', sub: 'EAT DOTS · DODGE SPIKES' },
+  { text: 'THE SURGE IS AWAKE!', sub: 'IT FOLLOWS YOUR TRAIL · DON\'T STOP' },
+];
+const POWER_INFO = {
+  fruit: { title: 'VOLT BERRY', text: 'EAT IT TO BE IMMORTAL FOR 10 SECONDS', sub: 'SLIDE THROUGH SPIKES · SMASH DRONES & WISPS · THE SURGE CAN\'T BITE', color: FRUIT_COLOR },
+  beacon: { title: 'PATH BEACON', text: 'EAT IT TO SEE THE WAY UP FOR 12 SECONDS', sub: 'FOLLOW THE GLOWING ARROWS', color: BEACON_COLOR },
+};
+type Card = keyof typeof POWER_INFO;
 
 const HUD_H = 56;
 
@@ -72,16 +102,34 @@ type Runtime = {
   score: Score | null;
   overAt: number;
   guide: { route: Stop[]; at: string } | null; // Path Beacon trail, and where it was worked out from
+  paused: boolean;
+  card: Card | null; // a power-up being explained (the game waits)
+  tip: { i: number; t0: number; dir: 'UP' | 'LEFT' | 'RIGHT' | 'DOWN' } | null; // first-run tutorial step, and the open way to swipe first
+  phase: 'playing' | 'revive' | 'over';
+  reviveAt: number;
+  revived: boolean;
+  skin: Skin;
+  result: { earned: number; done: Mission[] } | null;
+  shownCards: string[];
 };
 
-function makeRuntime(def: (typeof LEVELS)[number], endlessSeed: number | null, bestScore = 0): Runtime {
+function makeRuntime(def: (typeof LEVELS)[number], endlessSeed: number | null, bestScore = 0, skin: Skin = SKINS[0], tutorial = false): Runtime {
   const world = endlessSeed === null ? null : newWorld(endlessSeed);
+  if (world && tutorial) world.s.endless!.serpent.wake = 1e9; // the Surge waits until you've made your first move
   return {
     s: world ? world.s : parseLevel(def), reported: false, cam: { x: 0, y: 0, snap: true }, view: { w: 0, h: 0 }, size: 0,
     clock: 0, fx: [], bolt: null, flash: { t0: -9, color: '#fff', a: 0 }, shake: { t0: -9, amp: 0 }, frame: 0,
-    world, zone: 0, banner: world ? { text: 'OUTRUN THE SURGE', t0: 0 } : null,
+    world, zone: 0, banner: world && !tutorial ? { text: 'OUTRUN THE SURGE', t0: 0 } : null,
     score: world ? newScore(bestScore) : null, overAt: -1, guide: null,
+    paused: false, card: null, tip: tutorial && world ? { i: 0, t0: 0, dir: firstWay(world.s) } : null, phase: 'playing', reviveAt: 0, revived: false, skin, result: null, shownCards: [],
   };
+}
+
+// the first open way from the start, for the first tip (up if it can be)
+function firstWay(s: GameState) {
+  const ways = [['UP', DIRS.up], ['LEFT', DIRS.left], ['RIGHT', DIRS.right], ['DOWN', DIRS.down]] as const;
+  const p = s.player;
+  return (ways.find(([, d]) => !isWall(s, p.x + d.dx, p.y + d.dy)) ?? ways[0])[0];
 }
 
 const newSeed = () => 1 + Math.floor(Math.random() * 1e9);
@@ -108,12 +156,20 @@ function snapshot(rt: Runtime): Frame {
     score: rt.score ? { ...rt.score, popups: [...rt.score.popups], comboSince: rt.clock - rt.score.comboT, popAge: rt.clock - rt.score.pop } : null,
     overAge: rt.overAt < 0 ? -1 : rt.clock - rt.overAt,
     guide: rt.guide?.route ?? null,
+    skin: rt.skin,
+    ui: { paused: rt.paused, card: rt.card, tip: rt.tip ? { ...rt.tip } : null, phase: rt.phase, reviveAt: rt.reviveAt, result: rt.result },
   };
 }
 
-export default function GameScreen({ index, endless = false, bestHeight = 0, bestScore = 0, onExit, onWin, onNext, onEndlessOver }: Props) {
+export default function GameScreen(props: Props) {
+  const { index, endless = false, bestHeight = 0, bestScore = 0, onExit, onNext, skin = SKINS[0], settings, onSetting } = props;
   const def = LEVELS[index];
-  const [initial] = useState(() => makeRuntime(def, endless ? newSeed() : null, bestScore));
+  // the latest props, for the game loop and handlers (which are set up once)
+  const live = useRef(props);
+  useEffect(() => { live.current = props; });
+  const tutorialFor = () => endless && !(live.current.seen ?? []).includes('tutorial');
+  const [initial] = useState(() => makeRuntime(def, endless ? newSeed() : null, bestScore, skin, endless && !(props.seen ?? []).includes('tutorial')));
+  const [copied, setCopied] = useState(false);
   const rt = useRef<Runtime>(initial);
   const board = useRef<BoardHandle>(null);
   const [frame, setFrame] = useState<Frame>(() => snapshot(initial));
@@ -124,9 +180,83 @@ export default function GameScreen({ index, endless = false, bestHeight = 0, bes
 
   const restart = useCallback(() => {
     const r = rt.current;
-    Object.assign(r, makeRuntime(def, endless ? newSeed() : null, bestScore), { view: r.view, size: r.size });
+    Object.assign(r, makeRuntime(def, endless ? newSeed() : null, bestScore, skin, tutorialFor()), { view: r.view, size: r.size });
+    setCopied(false);
+    if (endless) startMusic();
     setFrame(snapshot(r));
-  }, [def, endless, bestScore]);
+  }, [def, endless, bestScore, skin]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // music plays during the endless climb
+  useEffect(() => {
+    if (!endless) return;
+    startMusic();
+    return () => stopMusic();
+  }, [endless]);
+
+  const setPaused = useCallback((v: boolean) => {
+    const r = rt.current;
+    if (r.phase !== 'playing' || r.paused === v || !r.world) return;
+    r.paused = v;
+    if (v) stopMusic(); else resumeMusic();
+    setFrame(snapshot(r));
+  }, []);
+
+  // going to another app pauses the climb
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (st) => { if (st !== 'active') setPaused(true); });
+    return () => sub.remove();
+  }, [setPaused]);
+
+  const dismissCard = useCallback(() => {
+    const r = rt.current;
+    if (!r.card) return;
+    r.card = null;
+    setFrame(snapshot(r));
+  }, []);
+
+  // the run is over for good: pay out, update missions
+  const finish = useCallback((r: Runtime) => {
+    r.phase = 'over';
+    r.reported = true;
+    r.overAt = r.clock;
+    stopMusic();
+    const s = r.s;
+    if (r.world) {
+      const sc = r.score!, L = live.current;
+      const stats: RunStats = { height: s.endless!.height, score: Math.round(sc.score), dots: s.dots, fruits: sc.fruits, beacons: sc.beacons, smashes: sc.smashes, maxCombo: sc.maxCombo, coins: s.coins };
+      r.result = { earned: runEarnings(stats.coins, stats.height), done: recordRun(missionsFor(L.missions), stats).done };
+      if (r.tip && r.tip.i >= 1) L.onSeen?.('tutorial');
+      L.onEndlessOver?.(stats);
+    } else if (s.status === 'won') live.current.onWin(index, s.stars, s.coins);
+  }, [index]);
+
+  const revive = useCallback(() => {
+    const r = rt.current, s = r.s, e = s.endless;
+    if (r.phase !== 'revive' || !e) return;
+    live.current.onSpend?.(REVIVE_COST);
+    r.revived = true;
+    r.phase = 'playing';
+    r.overAt = -1;
+    s.status = 'playing';
+    s.player.dir = null; s.player.t = 0; s.queued = null;
+    s.shieldUntil = s.time + 3; // a moment of immortality to get away
+    e.killer = undefined;
+    e.serpent.h = Math.min(e.serpent.h, e.path.length - 1) - 14;
+    e.wisps = [];
+    r.banner = { text: 'REVIVED!', t0: r.clock };
+    r.flash = { t0: r.clock, color: FRUIT_COLOR, a: 0.5 };
+    playSound('power');
+    buzz('power');
+    startMusic();
+    setFrame(snapshot(r));
+  }, []);
+
+  const decline = useCallback(() => {
+    const r = rt.current;
+    if (r.phase !== 'revive') return;
+    finish(r);
+    setFrame(snapshot(r));
+  }, [finish]);
 
   useEffect(() => {
     rt.current.size = size;
@@ -140,6 +270,7 @@ export default function GameScreen({ index, endless = false, bestHeight = 0, bes
     let hudAt = -1, hudRun: GameState | null = null, hudStatus = '';
     const loop = (t: number) => {
       const r = rt.current;
+      if (r.paused || r.card) { last = t; raf = requestAnimationFrame(loop); return; } // waiting for the player
       const dt = last ? Math.min((t - last) / 1000, MAX_FRAME) : 0;
       last = t;
       const s = r.s;
@@ -176,6 +307,7 @@ export default function GameScreen({ index, endless = false, bestHeight = 0, bes
           r.flash = { t0: now, color: col, a: cue.flash };
           r.shake = { t0: now, amp: cue.shake };
           if (cue.level >= 2) {
+            buzz(cue.sound === 'power' || cue.sound === 'reveal' ? 'power' : 'milestone');
             spawn('burst', s.player.x, s.player.y, col, true);
             spawn('sparks', s.player.x, s.player.y, cue.level === 3 ? C.star : '#ffffff', true);
           }
@@ -196,6 +328,7 @@ export default function GameScreen({ index, endless = false, bestHeight = 0, bes
             spawn('sparks', e.x + (e.dir?.dx ?? 0) * 0.45, e.y + (e.dir?.dy ?? 0) * 0.45, pal.edge);
             if (r.bolt) r.bolt.end = now;
             r.shake = { t0: now, amp: 3 };
+            buzz('bump');
             break;
           case 'dot': playSound('dot'); break;
           case 'cube': playSound('cube'); spawn('sparks', e.x, e.y, C.spike); r.shake = { t0: now, amp: 5 }; break;
@@ -209,6 +342,7 @@ export default function GameScreen({ index, endless = false, bestHeight = 0, bes
             spawn('burst', e.x, e.y, FRUIT_COLOR, true);
             spawn('sparks', e.x, e.y, '#ffffff', true);
             r.shake = { t0: now, amp: 7 };
+            buzz('smash');
             break;
           case 'unshield':
             playSound('unshield');
@@ -217,6 +351,7 @@ export default function GameScreen({ index, endless = false, bestHeight = 0, bes
             break;
           case 'die':
             playSound('die');
+            buzz('die');
             spawn('burst', e.x, e.y, '#ffffff', true);
             spawn('sparks', e.x, e.y, pal.edge, true);
             if (r.bolt) r.bolt.end = now;
@@ -232,7 +367,28 @@ export default function GameScreen({ index, endless = false, bestHeight = 0, bes
             break;
         }
       }
+      // first run: walk the player through the basics
+      const tip = r.tip;
+      if (tip && s.status === 'playing') {
+        const slid = s.events.some((e) => e.type === 'slide'), bumped = s.events.some((e) => e.type === 'bump');
+        if (tip.i === 0 && tip.t0 >= 0 && slid) { tip.t0 = -1; s.endless!.serpent.wake = s.time + SERPENT_WAKE + 2.5; } // hidden while sliding
+        if (tip.i === 0 && tip.t0 < 0 && bumped) { tip.i = 1; tip.t0 = now; }
+        else if (tip.i === 1 && now - tip.t0 > 2.5) { tip.i = 2; tip.t0 = now; }
+        if (tip.i >= 1 && tip.i < 3 && s.time >= s.endless!.serpent.wake) { tip.i = 3; tip.t0 = now; }
+        if (tip.i === 3 && now - tip.t0 > 3) { r.tip = null; live.current.onSeen?.('tutorial'); }
+      }
       s.events.length = 0;
+      // the first time a power-up comes into view, stop and explain it
+      if (r.world && r.frame % 6 === 0 && s.status === 'playing' && !(r.tip && r.tip.i === 0) && r.size > 0) {
+        const seen = [...(live.current.seen ?? []), ...r.shownCards];
+        const want = (Object.keys(POWER_INFO) as Card[]).filter((k) => !seen.includes(k));
+        if (want.length) {
+          const y0 = Math.max(0, Math.floor(r.cam.y / r.size)), y1 = Math.min(s.rows - 1, Math.floor((r.cam.y + r.view.h) / r.size) - 1);
+          for (let y = y0; y <= y1 && !r.card; y++) for (const p of s.pickups[y]) if (p && (want as string[]).includes(p)) { r.card = p as Card; break; }
+          if (r.card) { r.shownCards.push(r.card); live.current.onSeen?.(r.card); }
+        }
+      }
+      if (r.world) setIntensity(s.status === 'playing' ? surgeOf(s) : 0);
       // Path Beacon: work the route out again each time you come to a stop, or the maze grows
       if (r.world && guiding(s)) {
         const at = `${s.player.x},${s.player.y},${r.world.chunks}`;
@@ -256,24 +412,24 @@ export default function GameScreen({ index, endless = false, bestHeight = 0, bes
           c.y += (tg.y - c.y) * k;
         }
       }
-      if (s.status !== 'playing' && !r.reported) {
-        r.reported = true;
-        r.overAt = now;
-        if (r.world) onEndlessOver?.(s.endless!.height, s.coins, Math.round(r.score!.score));
-        else if (s.status === 'won') onWin(index, s.stars, s.coins);
+      if (s.status !== 'playing' && r.phase === 'playing') {
+        // a revive is on offer once a run, if you can afford it
+        if (r.world && s.status === 'dead' && !r.revived && (live.current.wallet ?? 0) >= REVIVE_COST) { r.phase = 'revive'; r.reviveAt = now; stopMusic(); }
+        else finish(r);
       }
+      if (r.phase === 'revive' && now - r.reviveAt > REVIVE_WAIT) finish(r);
       const f = snapshot(r);
       if (DRAWS_DIRECTLY) {
         board.current?.draw(f, r.world ? paletteFor(r.zone) : pal, r.size, r.view);
         // the rest of the screen is React: refresh it less often, or at once when a run starts or ends
-        const due = now - hudAt >= HUD_EVERY || now < hudAt || hudRun !== s || hudStatus !== s.status;
+        const due = now - hudAt >= HUD_EVERY || now < hudAt || hudRun !== s || hudStatus !== s.status || r.card !== null;
         if (due) { hudAt = now; hudRun = s; hudStatus = s.status; setFrame(f); }
       } else setFrame(f);
       raf = requestAnimationFrame(loop);
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
-  }, [index, onWin, onEndlessOver]);
+  }, [index, finish]);
 
   // swipe input: one swipe per touch, fired as soon as the finger has moved far enough
   const touch = useRef({ x: 0, y: 0, fired: false });
@@ -286,12 +442,33 @@ export default function GameScreen({ index, endless = false, bestHeight = 0, bes
       w: DIRS.up, s: DIRS.down, a: DIRS.left, d: DIRS.right,
     };
     const onKey = (e: KeyboardEvent) => {
-      if (map[e.key]) { e.preventDefault(); swipe(rt.current.s, map[e.key]); }
-      if (e.key === 'r') restart();
+      const r = rt.current;
+      if (e.key === 'Escape' || e.key === 'p') { setPaused(!r.paused); return; }
+      if (r.card) { e.preventDefault(); dismissCard(); return; }
+      if (r.paused) return;
+      if (map[e.key]) { e.preventDefault(); swipe(r.s, map[e.key]); }
+      if (e.key === 'r' && r.phase === 'over') restart();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [restart]);
+  }, [restart, setPaused, dismissCard]);
+
+  const share = useCallback(async () => {
+    const r = rt.current;
+    const msg = `I climbed ${r.s.endless?.height ?? 0} m and scored ${fmt(r.score?.score ?? 0)} in Glyph Dash! Can you outrun the Surge? ${SHARE_URL}`;
+    try {
+      if (Platform.OS !== 'web') { await Share.share({ message: msg }); return; }
+      const nav = navigator as Navigator & { share?: (d: { text: string }) => Promise<void> };
+      try {
+        if (!nav.share) throw new Error('no share');
+        await nav.share({ text: msg });
+      } catch (err) {
+        if ((err as Error)?.name === 'AbortError') return; // the player closed the share sheet
+        await nav.clipboard.writeText(msg);
+        setCopied(true);
+      }
+    } catch {}
+  }, []);
 
   const s = frame.s;
   const status = s.status;
@@ -304,13 +481,23 @@ export default function GameScreen({ index, endless = false, bestHeight = 0, bes
   const finalScore = Math.round(sc?.score ?? 0);
   const runBest = sc?.best ?? bestScore; // the high score when this run started
   const isBest = finalScore > runBest && finalScore > 0;
+  const ui = frame.ui!;
+  const tip = ui.tip && ui.tip.t0 >= 0 && status === 'playing' ? TIPS[ui.tip.i] : null;
+  const card = ui.card ? POWER_INFO[ui.card] : null;
 
   return (
     <View style={[styles.root, NO_BROWSER_GESTURES, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
       <View style={styles.hud}>
-        <Pressable onPress={onExit} style={[styles.hudBtn, { borderColor: pal.edge, boxShadow: `0 0 8px ${pal.edge}` }]} hitSlop={10}>
-          <Text style={[styles.hudBtnText, { color: pal.edge }]}>‹</Text>
-        </Pressable>
+        {en ? (
+          <Pressable onPress={() => setPaused(true)} style={[styles.hudBtn, { borderColor: pal.edge, boxShadow: `0 0 8px ${pal.edge}`, flexDirection: 'row', gap: 5 }]} hitSlop={10}>
+            <View style={{ width: 5, height: 16, backgroundColor: pal.edge }} />
+            <View style={{ width: 5, height: 16, backgroundColor: pal.edge }} />
+          </Pressable>
+        ) : (
+          <Pressable onPress={onExit} style={[styles.hudBtn, { borderColor: pal.edge, boxShadow: `0 0 8px ${pal.edge}` }]} hitSlop={10}>
+            <Text style={[styles.hudBtnText, { color: pal.edge }]}>‹</Text>
+          </Pressable>
+        )}
         {en ? (
           <>
             <ScoreCounter shown={sc!.shown} popAge={sc!.popAge} beaten={sc!.beaten} accent={pal.edge} clock={frame.clock} height={height} />
@@ -343,7 +530,9 @@ export default function GameScreen({ index, endless = false, bestHeight = 0, bes
         onMoveShouldSetResponder={() => true}
         onResponderTerminationRequest={() => false}
         onResponderGrant={(e) => {
-          touch.current = { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY, fired: false };
+          const busy = !!rt.current.card;
+          if (busy) dismissCard();
+          touch.current = { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY, fired: busy };
         }}
         onResponderMove={(e) => {
           const t = touch.current;
@@ -352,12 +541,28 @@ export default function GameScreen({ index, endless = false, bestHeight = 0, bes
           const ax = Math.abs(dx), ay = Math.abs(dy);
           if (Math.max(ax, ay) < 18) return;
           t.fired = true;
+          if (rt.current.paused) return;
           swipe(rt.current.s, ax > ay ? (dx > 0 ? DIRS.right : DIRS.left) : dy > 0 ? DIRS.down : DIRS.up);
         }}
       >
         <GameBoard ref={board} frame={frame} size={size} pal={pal} />
         {en && shielded(s) && <PowerBar label="IMMORTAL" left={shieldLeft(s)} total={SHIELD_TIME} color={FRUIT_COLOR} clock={frame.clock} row={0} />}
         {en && guiding(s) && <PowerBar label="PATH" left={guideLeft(s)} total={GUIDE_TIME} color={BEACON_COLOR} clock={frame.clock} row={shielded(s) ? 1 : 0} />}
+        {tip && <Tip text={ui.tip!.i === 0 ? `SWIPE ${ui.tip!.dir} TO SLIDE` : tip.text} sub={tip.sub} way={ui.tip!.i === 0 ? ui.tip!.dir : null} clock={frame.clock} accent={pal.edge} />}
+        {card && (
+          <View style={styles.cardWrap} pointerEvents="none">
+            <View style={[styles.card, { borderColor: card.color, boxShadow: `0 0 30px ${card.color}`, maxWidth: 330 }]}>
+              <Text style={[styles.sub, { color: C.dim }]}>NEW POWER-UP!</Text>
+              <View style={{ width: 90, height: 90 }}>
+                {ui.card === 'fruit' ? <Berry cx={45} cy={45} size={110} /> : <Beacon cx={45} cy={45} size={110} />}
+              </View>
+              <Text style={[styles.cardTitle, { color: card.color, textShadowColor: card.color }]}>{card.title}</Text>
+              <Text style={[styles.sub, { textAlign: 'center', marginTop: 6 }]}>{card.text}</Text>
+              <Text style={[styles.sub, { textAlign: 'center', color: C.dim, fontSize: 11 }]}>{card.sub}</Text>
+              <Text style={[styles.sub, { marginTop: 14, opacity: 0.85 }]}>TAP TO GO</Text>
+            </View>
+          </View>
+        )}
       </View>
 
       {en ? (
@@ -370,15 +575,55 @@ export default function GameScreen({ index, endless = false, bestHeight = 0, bes
         </View>
       )}
 
-      {en && status !== 'playing' && (
+      {en && ui.paused && status === 'playing' && (
+        <Overlay color={pal.edge}>
+          <Text style={[styles.title, { color: pal.edge }]}>PAUSED</Text>
+          <Btn label="RESUME" color={C.player} onPress={() => setPaused(false)} />
+          {settings && onSetting && (
+            <View style={{ alignSelf: 'stretch', marginTop: 6 }}>
+              <Toggle label="SOUND" on={settings.sound} onPress={() => onSetting('sound')} />
+              <Toggle label="MUSIC" on={settings.music} onPress={() => onSetting('music')} />
+              <Toggle label="VIBRATION" on={settings.haptics} onPress={() => onSetting('haptics')} />
+            </View>
+          )}
+          <Btn label="QUIT TO MENU" color={C.panel} outline onPress={onExit} />
+        </Overlay>
+      )}
+
+      {en && ui.phase === 'revive' && (
+        <Overlay color={FRUIT_COLOR}>
+          <Text style={[styles.title, { color: C.spike }]}>{en.killer === 'serpent' ? 'CAUGHT!' : 'ZAPPED!'}</Text>
+          <Text style={styles.sub}>KEEP CLIMBING FROM HERE?</Text>
+          <View style={[styles.progressBar, { width: 220, marginTop: 10, marginBottom: 0 }]}>
+            <View style={[styles.progressFill, { backgroundColor: FRUIT_COLOR, width: `${Math.max(0, 1 - (frame.clock - ui.reviveAt) / REVIVE_WAIT) * 100}%` }]} />
+          </View>
+          <Btn label={`REVIVE  ·  ${REVIVE_COST} COINS`} color={FRUIT_COLOR} onPress={revive} />
+          <Text style={[styles.sub, { color: C.dim, fontSize: 11 }]}>YOU HAVE {props.wallet ?? 0} COINS</Text>
+          <Btn label="NO THANKS" color={C.panel} outline onPress={decline} />
+        </Overlay>
+      )}
+
+      {en && ui.phase === 'over' && (
         <Overlay color={pal.edge}>
           <Text style={[styles.title, { color: C.spike }]}>{en.killer === 'serpent' ? 'CAUGHT!' : status === 'won' ? 'SUMMIT!' : 'ZAPPED!'}</Text>
           <Text style={styles.sub}>{en.killer === 'serpent' ? 'THE SURGE GOT YOU' : en.killer === 'wisp' ? 'A WISP GOT YOU' : ''}</Text>
           <FinalScore score={finalScore} age={Math.max(0, frame.overAge - 0.3)} isBest={isBest} clock={frame.clock} />
           <Text style={styles.sub}>{height} M{height > bestHeight && bestHeight > 0 ? '  (HIGHEST YET!)' : ''}   •   {s.dots} dots{s.coins ? `   •   +${s.coins} coin${s.coins > 1 ? 's' : ''}` : ''}</Text>
           <Text style={[styles.sub, { color: C.dim }]}>{isBest ? (runBest ? `PREVIOUS BEST ${fmt(runBest)}` : 'FIRST RUN!') : `HIGH SCORE ${fmt(runBest)}`}</Text>
+          {ui.result && (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 8 }}>
+              <View style={styles.coin} />
+              <Text style={[styles.sub, { color: C.coin, fontSize: 16 }]}>+{ui.result.earned} COINS</Text>
+            </View>
+          )}
+          {ui.result?.done.map((m) => (
+            <Text key={m.id} style={[styles.sub, { color: C.exit, fontSize: 11, textAlign: 'center' }]}>✓ MISSION: {m.text}  (+{m.reward} TO CLAIM)</Text>
+          ))}
           <Btn label="CLIMB AGAIN" color={C.player} onPress={restart} />
-          <Btn label="MENU" color={C.panel} outline onPress={onExit} />
+          <View style={{ flexDirection: 'row', gap: 10, alignSelf: 'stretch' }}>
+            <View style={{ flex: 1 }}><Btn label={copied ? 'COPIED!' : 'SHARE'} color={C.exit} onPress={share} /></View>
+            <View style={{ flex: 1 }}><Btn label="MENU" color={C.panel} outline onPress={onExit} /></View>
+          </View>
         </Overlay>
       )}
 
@@ -430,6 +675,37 @@ function PowerBar({ label, left, total, color, clock, row }: { label: string; le
   );
 }
 
+// first-run hint, low on the screen; the first one has a bouncing arrow
+const TURN = { UP: '0deg', RIGHT: '90deg', DOWN: '180deg', LEFT: '270deg' };
+function Tip({ text, sub, way, clock, accent }: { text: string; sub: string; way: keyof typeof TURN | null; clock: number; accent: string }) {
+  const bob = Math.abs(Math.sin(clock * 5)) * 14;
+  return (
+    <View style={styles.tipWrap} pointerEvents="none">
+      {way && (
+        <View style={{ alignItems: 'center', marginBottom: 10, transform: [{ rotate: TURN[way] }, { translateY: -bob }] }}>
+          <View style={{ width: 26, height: 26, borderTopWidth: 6, borderLeftWidth: 6, borderColor: '#ffffff', transform: [{ rotate: '45deg' }], boxShadow: `0 0 12px ${accent}` }} />
+          <View style={{ width: 6, height: 30, backgroundColor: '#ffffff', marginTop: -16, boxShadow: `0 0 12px ${accent}` }} />
+        </View>
+      )}
+      <View style={[styles.tipBox, { borderColor: accent, boxShadow: `0 0 16px ${accent}` }]}>
+        <Text style={[styles.tipText, { textShadowColor: accent }]}>{text}</Text>
+        <Text style={styles.tipSub}>{sub}</Text>
+      </View>
+    </View>
+  );
+}
+
+export function Toggle({ label, on, onPress }: { label: string; on: boolean; onPress: () => void }) {
+  return (
+    <Pressable onPress={onPress} style={styles.toggle}>
+      <Text style={styles.toggleLabel}>{label}</Text>
+      <View style={[styles.switch, on && { backgroundColor: C.exit, borderColor: C.exit }]}>
+        <View style={[styles.knob, { marginLeft: on ? 20 : 2 }]} />
+      </View>
+    </Pressable>
+  );
+}
+
 function Overlay({ children, color }: { children: React.ReactNode; color: string }) {
   return (
     <View style={styles.overlay}>
@@ -465,6 +741,17 @@ const styles = StyleSheet.create({
   progressFill: { height: '100%', backgroundColor: C.dot },
   shieldRow: { position: 'absolute', left: 24, right: 24, bottom: 10, flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: 'rgba(0,0,0,0.6)', paddingHorizontal: 10, paddingVertical: 6 },
   shieldText: { color: '#ffffff', fontSize: 13, fontWeight: '900', letterSpacing: 2, textShadowRadius: 10, minWidth: 118 },
+  cardWrap: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.7)', alignItems: 'center', justifyContent: 'center', padding: 20 },
+  cardTitle: { fontSize: 30, fontWeight: '900', letterSpacing: 3, textShadowRadius: 14 },
+  tipWrap: { position: 'absolute', left: 16, right: 16, bottom: '22%', alignItems: 'center' },
+  tipBox: { backgroundColor: 'rgba(0,0,0,0.75)', borderWidth: 2, paddingHorizontal: 16, paddingVertical: 10, alignItems: 'center' },
+  tipText: { color: '#ffffff', fontSize: 18, fontWeight: '900', letterSpacing: 2, textShadowRadius: 12, textAlign: 'center' },
+  tipSub: { color: C.dim, fontSize: 11, fontWeight: '800', letterSpacing: 2, marginTop: 3, textAlign: 'center' },
+  toggle: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 9 },
+  toggleLabel: { color: C.text, fontSize: 14, fontWeight: '900', letterSpacing: 3 },
+  switch: { width: 44, height: 24, borderWidth: 2, borderColor: C.dim, backgroundColor: '#16263a', justifyContent: 'center' },
+  knob: { width: 16, height: 16, backgroundColor: '#ffffff' },
+  coin: { width: 16, height: 16, borderRadius: 8, backgroundColor: C.coin, borderWidth: 2, borderColor: '#fff3c4' },
   overlay: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.75)', alignItems: 'center', justifyContent: 'center' },
   card: { backgroundColor: C.panel, borderWidth: 3, borderColor: C.wallEdge, padding: 24, alignItems: 'center', minWidth: 280 },
   title: { fontSize: 40, fontWeight: '900', letterSpacing: 4 },

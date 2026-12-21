@@ -30,6 +30,8 @@ export type Score = {
   pop: number; // clock time the score last jumped
   fruits: number; // Volt Berries eaten this run
   beacons: number; // Path Beacons eaten this run
+  smashes: number; // drones and wisps smashed this run
+  maxCombo: number;
   popups: Popup[];
   hype: Hype | null;
   queue: Omit<Hype, 't0'>[];
@@ -49,7 +51,7 @@ export const HYPE_LIFE = { 1: 1.0, 2: 1.5, 3: 2.2 } as const;
 export function newScore(best: number): Score {
   return {
     score: 0, shown: 0, combo: 1, chain: 0, comboT: -9, lastHeight: 0, slideStartHeight: 0, slideGain: 0,
-    milestone: 0, best, beaten: false, pop: -9, fruits: 0, beacons: 0, popups: [], hype: null, queue: [],
+    milestone: 0, best, beaten: false, pop: -9, fruits: 0, beacons: 0, smashes: 0, maxCombo: 1, popups: [], hype: null, queue: [],
   };
 }
 
@@ -89,7 +91,7 @@ export function updateScore(sc: Score, s: GameState, events: GameEvent[], clock:
       sc.queue.unshift({ text: BEACON_WORDS[(sc.beacons - 1) % BEACON_WORDS.length], sub: 'FOLLOW THE ARROWS UP', level: 2 });
       cues.push({ sound: 'reveal', flash: 0.35, shake: 5, level: 2 });
     } else if (ev.type === 'smash') {
-      sc.score += SMASH_POINTS * sc.combo; sc.pop = clock;
+      sc.score += SMASH_POINTS * sc.combo; sc.pop = clock; sc.smashes++;
       sc.popups.push({ text: `SMASH +${SMASH_POINTS * sc.combo}`, x: ev.x, y: ev.y, t0: clock, color: FRUIT_COLOR, big: true });
     } else if (ev.type === 'bump') {
       const climbed = e.height > sc.slideStartHeight;
@@ -101,6 +103,7 @@ export function updateScore(sc: Score, s: GameState, events: GameEvent[], clock:
           if (word) { say({ text: word, sub: `x${combo} COMBO`, level: 1 }); cues.push({ sound: 'star', flash: 0.15, shake: 3, level: 1 }); }
         }
         sc.combo = combo;
+        sc.maxCombo = Math.max(sc.maxCombo, combo);
         sc.comboT = clock;
       }
       if (sc.slideGain > 0) {

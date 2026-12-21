@@ -7,6 +7,7 @@
 import type { Skia as SkiaInstance, SkCanvas, SkColor, SkFont, SkPaint, SkPath, SkPicture, SkTypeface } from '@shopify/react-native-skia';
 import { CUBE_FIRE, type Cube, type Endless, type GameState, PULSE_PERIOD, SERPENT_BITE, SERPENT_LEN, cubeFiring, guideLeft, moverPos, pathPos, pulseLit, shieldLeft, shielded, wispAlpha } from './engine';
 import { trailCells, trailGlow } from './guide';
+import { SKINS, skinLook } from './skins';
 import { BOLT_FADE, FX_LIFE, type Frame, hash, surgeOf } from './frame';
 import { BEACON_COLOR, FRUIT_COLOR, HYPE_LIFE } from './hype';
 import { AURA, C, PALETTES, type Palette } from './theme';
@@ -508,11 +509,12 @@ export function createRenderer(Skia: SkiaApi, typeface: SkTypeface | null) {
     c.save();
     c.translate(pcx, pcy);
     c.scale(dir ? (dir.dx ? 1.3 : 0.75) : hit ? 1.18 : 1, dir ? (dir.dx ? 0.75 : 1.3) : hit ? 1.18 : 1);
-    box(c, -d / 2, -d / 2, d, d, blur(dir ? pal.edge : C.player, d * (dir ? 0.45 : 0.225)), d * 0.18);
-    box(c, -d / 2, -d / 2, d, d, fill(charged ? '#ffd9c9' : C.playerDark), d * 0.18);
-    box(c, -d / 2, -d / 2, d, d * 0.88, fill(charged ? '#ffffff' : C.player), d * 0.18);
+    const sk = skinLook(f.skin ?? SKINS[0], clock);
+    box(c, -d / 2, -d / 2, d, d, blur(dir ? pal.edge : sk.glow, d * (dir ? 0.45 : 0.225)), d * 0.18);
+    box(c, -d / 2, -d / 2, d, d, fill(charged ? '#ffd9c9' : sk.dark), d * 0.18);
+    box(c, -d / 2, -d / 2, d, d * 0.88, fill(charged ? '#ffffff' : sk.body), d * 0.18);
     const eye = d * 0.16;
-    for (const side of [-1, 1]) box(c, side * d * 0.15 - eye / 2 + (dir?.dx ?? 0) * eye * 0.5, -d * 0.06 - eye * 0.8 + (dir?.dy ?? 0) * eye * 0.5, eye, eye * 1.6, fill('#140600'));
+    for (const side of [-1, 1]) box(c, side * d * 0.15 - eye / 2 + (dir?.dx ?? 0) * eye * 0.5, -d * 0.06 - eye * 0.8 + (dir?.dy ?? 0) * eye * 0.5, eye, eye * 1.6, fill(sk.eye));
     c.restore();
     if (!dir && s.status === 'playing' && hash(Math.floor(clock * 9), 1) > 0.78) {
       const a = hash(Math.floor(clock * 9), 2) * Math.PI * 2, r = d * 0.5;
