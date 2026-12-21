@@ -5,7 +5,7 @@
 // A web boxShadow of blur B is a blur of sigma B / 2 here.
 // Skia is passed in, so scripts/render-check.ts can run this same code on a computer.
 import type { Skia as SkiaInstance, SkCanvas, SkColor, SkFont, SkPaint, SkPath, SkPicture, SkTypeface } from '@shopify/react-native-skia';
-import { CUBE_FIRE, type Cube, type Endless, type GameState, PULSE_PERIOD, SERPENT_BITE, SERPENT_LEN, cubeFiring, guideLeft, moverPos, pathPos, pulseLit, shieldLeft, shielded, wispAlpha } from './engine';
+import { CUBE_FIRE, crumbleProgress, type Cube, type Endless, type GameState, PULSE_PERIOD, SERPENT_BITE, SERPENT_LEN, cubeFiring, guideLeft, moverPos, pathPos, pulseLit, shieldLeft, shielded, wispAlpha } from './engine';
 import { trailCells, trailGlow } from './guide';
 import { SKINS, skinLook } from './skins';
 import { DARK_ALPHA, DARK_INNER, DARK_OUTER } from './zones';
@@ -417,6 +417,20 @@ export function createRenderer(Skia: SkiaApi, typeface: SkTypeface | null) {
         if (t === 'pulse') {
           spikes(c, x, y, size, lit ? C.spike : warning ? '#a0283f' : C.pulseOff, lit, warning && Math.floor(s.time * 20) % 2 ? 0.5 : 1);
           if (lit && rand() < 0.5) lightning(c, rand, x * size + 2, (y + 0.4) * size, (x + 1) * size - 2, (y + 0.4) * size, size, size * 0.15, 1.5, C.spike);
+        } else if (t === 'crumble' || t === 'pit') {
+          const pr = t === 'crumble' ? crumbleProgress(s, x, y) : 0, w = Math.max(1.5, size * 0.06);
+          const jx = pr > 0 ? (hash(Math.floor(clock * 40), x * 7 + y) - 0.5) * size * 0.1 : 0;
+          const px = x * size + size * 0.1 + jx, py = y * size + size * 0.1, d = size * 0.8;
+          if (t === 'pit') {
+            box(c, px, py, d, d, fill('#000000', 0.9), size * 0.1);
+            box(c, px, py, d, d, stroke('#7a2030', w, 0.8), size * 0.1);
+          } else {
+            box(c, px, py, d, d, fill('#ffb347', 0.1 + pr * 0.2), size * 0.1);
+            box(c, px, py, d, d, stroke('#ffb347', w, 0.55 + pr * 0.45), size * 0.1);
+            line(c, px + d * 0.2, py + d * 0.15, px + d * 0.5, py + d * 0.5, w, '#ffe0a0', '#ffb347', 0.8);
+            line(c, px + d * 0.5, py + d * 0.5, px + d * 0.8, py + d * 0.4, w, '#ffe0a0', '#ffb347', 0.8);
+            if (pr > 0) line(c, px + d * 0.5, py + d * 0.5, px + d * 0.35, py + d * 0.88, w, '#ffffff', '#ffb347', 0.9);
+          }
         } else if (t === 'exit') {
           const d = size * 0.85 * (0.75 + 0.25 * Math.sin(clock * 5)), cx = x * size + half, cy = y * size + half, w = Math.max(2, size * 0.1);
           c.save();

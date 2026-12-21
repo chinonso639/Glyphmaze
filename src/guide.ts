@@ -27,28 +27,41 @@ export const trailGlow = (i: number, clock: number) => 0.35 + 0.65 * Math.max(0,
 export function guideRoute(s: GameState, top: number): Stop[] {
   const start = { x: s.player.x, y: s.player.y };
   const key = (x: number, y: number) => y * s.cols + x;
-  const from = new Map<number, number>([[key(start.x, start.y), -1]]);
-  const q: Stop[] = [start];
-  let best = start;
+  // search over (stop, crumbling tiles already crossed): a tile you've crossed is gone, so a route may not cross it twice
+  const bits = new Map<number, number>();
+  const bitOf = (k: number) => { let b = bits.get(k); if (b === undefined) { b = bits.size % 30; bits.set(k, b); } return 1 << b; };
+  type Node = Stop & { m: number; prev: number };
+  const nodes: Node[] = [{ ...start, m: 0, prev: -1 }];
+  const seen = new Set<string>([`${key(start.x, start.y)}|0`]);
+  let best = 0;
   const safe = shielded(s);
-  for (let i = 0; i < q.length; i++) {
-    const { x: x0, y: y0 } = q[i];
+  for (let i = 0; i < nodes.length && nodes.length < 6000; i++) {
+    const { x: x0, y: y0, m: m0 } = nodes[i];
     for (const [dx, dy] of DIRS4) {
-      let x = x0, y = y0, dead = false;
+      let x = x0, y = y0, m = m0, dead = false;
       while (!isWall(s, x + dx, y + dy)) {
         x += dx; y += dy;
-        if (s.tiles[y][x] === 'spike' && !safe) { dead = true; break; }
+        const t = s.tiles[y][x];
+        if (t === 'spike' && !safe) { dead = true; break; }
+        if (t === 'pit' && !safe) { dead = true; break; }
+        if (t === 'crumble') {
+          const b = bitOf(key(x, y));
+          if (m & b && !safe) { dead = true; break; }
+          m |= b;
+        }
       }
       if (dead || (x === x0 && y === y0) || y < top || y > start.y + BELOW) continue;
-      if (s.tiles[y][x] === 'pulse' && !safe) continue;
-      const k = key(x, y);
-      if (from.has(k)) continue;
-      from.set(k, key(x0, y0));
-      q.push({ x, y });
-      if (y < best.y) best = { x, y }; // breadth-first: the first time a height is reached is the fewest slides
+      const t = s.tiles[y][x];
+      if (t === 'pulse' && !safe) continue;
+      if ((t === 'crumble' || t === 'pit') && !safe) continue; // you can't stop on floor that is falling away
+      const id = `${key(x, y)}|${m}`;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      nodes.push({ x, y, m, prev: i });
+      if (y < nodes[best].y) best = nodes.length - 1; // breadth-first: the first time a height is reached is the fewest slides
     }
   }
   const route: Stop[] = [];
-  for (let k = key(best.x, best.y); k !== -1; k = from.get(k)!) route.push({ x: k % s.cols, y: Math.floor(k / s.cols) });
+  for (let n = best; n !== -1; n = nodes[n].prev) route.push({ x: nodes[n].x, y: nodes[n].y });
   return route.reverse();
 }

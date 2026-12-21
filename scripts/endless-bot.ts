@@ -12,26 +12,36 @@ const runs = Number(process.argv[2] ?? 6), REACT = Number(process.argv[3] ?? 0.3
 const K = (x: number, y: number) => y * 100 + x;
 
 function plan(s: GameState): Dir[] | null {
-  // BFS over slides (spikes deadly) to the highest reachable stop
+  // BFS over (stop, crumbling tiles already crossed): spikes and fallen floor are deadly, and a crumble can be crossed once
   const sx = s.player.x, sy = s.player.y;
-  const prev = new Map<number, [number, Dir]>([[K(sx, sy), [-1, DIRS.up]]]);
-  const q = [[sx, sy]];
-  let best = K(sx, sy), by = sy;
-  while (q.length) {
-    const [x0, y0] = q.shift()!;
+  const bit = new Map<number, number>();
+  const bitOf = (k: number) => { let b = bit.get(k); if (b === undefined) { b = bit.size % 30; bit.set(k, b); } return 1 << b; };
+  type N = { x: number; y: number; m: number; prev: number; d: Dir };
+  const nodes: N[] = [{ x: sx, y: sy, m: 0, prev: -1, d: DIRS.up }];
+  const seen = new Set([`${K(sx, sy)}|0`]);
+  let best = 0;
+  for (let i = 0; i < nodes.length && nodes.length < 8000; i++) {
+    const { x: x0, y: y0, m: m0 } = nodes[i];
     for (const d of Object.values(DIRS)) {
-      let x = x0, y = y0, dead = false;
+      let x = x0, y = y0, m = m0, dead = false;
       if (isWall(s, x + d.dx, y + d.dy)) continue;
-      while (!isWall(s, x + d.dx, y + d.dy)) { x += d.dx; y += d.dy; if (s.tiles[y][x] === 'spike') { dead = true; break; } }
-      if (dead || prev.has(K(x, y))) continue;
-      prev.set(K(x, y), [K(x0, y0), d]);
-      if (y < by) { by = y; best = K(x, y); }
-      q.push([x, y]);
+      while (!isWall(s, x + d.dx, y + d.dy)) {
+        x += d.dx; y += d.dy;
+        const t = s.tiles[y][x];
+        if (t === 'spike' || t === 'pit') { dead = true; break; }
+        if (t === 'crumble') { const b = bitOf(K(x, y)); if (m & b) { dead = true; break; } m |= b; }
+      }
+      if (dead || s.tiles[y][x] === 'crumble') continue;
+      const id = `${K(x, y)}|${m}`;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      nodes.push({ x, y, m, prev: i, d });
+      if (y < nodes[best].y) best = nodes.length - 1;
     }
   }
-  if (best === K(sx, sy)) return null;
+  if (best === 0) return null;
   const path: Dir[] = [];
-  for (let k = best; prev.get(k)![0] !== -1; k = prev.get(k)![0]) path.unshift(prev.get(k)![1]);
+  for (let n = best; nodes[n].prev !== -1; n = nodes[n].prev) path.unshift(nodes[n].d);
   return path;
 }
 
@@ -41,13 +51,14 @@ function run(seed: number) {
   const sc = newScore(0); const said: string[] = []; let maxCombo = 1;
   const s = w.s;
   const adv = (st: GameState, t: number) => { for (let i = 0; i < t / DT - 1e-6 && st.status === 'playing'; i++) step(st, DT); };
-  const light = (st: GameState) => { const c = structuredClone({ ...st, tiles: [], pickups: [] }) as GameState; c.tiles = st.tiles; c.pickups = st.pickups.map((r) => r.slice()); return c; };
+  const light = (st: GameState) => { const c = structuredClone({ ...st, tiles: [], pickups: [] }) as GameState; c.tiles = st.tiles.map((r) => r.slice()); c.pickups = st.pickups.map((r) => r.slice()); return c; };
   while (s.status === 'playing' && s.time < LIMIT) {
     growWorld(w);
+    adv(s, REACT); // react first, then plan: floor that was cracking when you landed is gone by now
+    if (s.status !== 'playing') break;
     const p = plan(s);
     if (!p) break;
     let d = p[0];
-    adv(s, REACT);
     const safeNow = (dir: Dir) => {
       const c = light(s);
       swipe(c, dir);

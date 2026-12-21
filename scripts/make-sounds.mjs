@@ -89,6 +89,11 @@ wav('surge', 1.3, (t, k, osc) => {
   const f = 520 + 380 * Math.sin(t * 2 * Math.PI * 1.6);
   return crush(0.4 * sq(osc(f, 0)) + 0.3 * saw(osc(70 + 20 * Math.sin(t * 40), 1)) + 0.1 * crackle(0.2), 7) * Math.min(1, t * 20, (1 - k) * 3) * 0.55;
 });
+// crumble: floor cracking and giving way, a low rumble with a few sharp cracks
+wav('crumble', 0.55, (t, k, osc) => {
+  const crack = Math.exp(-((t * 40) % 5) * 1.2) * (Math.floor(t * 8) % 2 ? 0.5 : 1);
+  return (0.5 * crackle(0.6) * crack + 0.35 * saw(osc(55 * (1 - k * 0.4), 0)) * (1 - k)) * Math.min(1, t * 60) * 0.7;
+});
 // ---- music: two loops of the same length that play together. The danger layer fades in as the Surge closes in.
 const BPM = 128, BEAT = 60 / BPM, BARS = 8, LOOP = BARS * 4 * BEAT;
 const ROOTS = [55, 55, 43.65, 49, 55, 55, 41.2, 49]; // A A F G A A E G (bass, Hz)

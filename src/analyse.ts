@@ -102,3 +102,47 @@ export function analyse(map: string[]) {
   }
   return { badDots, badPickups, traps, blockers, squeezes, cubeTiming, deadEnds: [...deadEnds], winnable: good.has(start) };
 }
+
+// Crumbling floor ('k'): a tile you cross once. It drops away behind you, so a slide that comes back
+// over it falls, and a slide that ends on it falls with it. This searches every (position, tiles already
+// fallen) state and demands that from each one you can reach the exit: no way of crossing a crumble
+// can leave you stuck with nothing but fatal moves.
+export function analyseCrumble(map: string[]) {
+  const s = parseLevel({ name: '', map });
+  const idx = new Map<string, number>();
+  s.tiles.forEach((r, y) => r.forEach((t, x) => { if (t === 'crumble') idx.set(`${x},${y}`, idx.size); }));
+  if (!idx.size) return { ok: true, states: 0 };
+  const sk = (x: number, y: number, m: number) => `${x},${y},${m}`;
+  const edges = new Map<string, string[]>();
+  const start = sk(s.player.x, s.player.y, 0);
+  const seen = new Set([start]);
+  const q: [number, number, number][] = [[s.player.x, s.player.y, 0]];
+  while (q.length) {
+    const [x0, y0, m0] = q.shift()!;
+    const from = sk(x0, y0, m0);
+    const out: string[] = [];
+    for (const d of Object.values(DIRS)) {
+      if (isWall(s, x0 + d.dx, y0 + d.dy)) continue;
+      let x = x0, y = y0, m = m0, end = '';
+      while (!isWall(s, x + d.dx, y + d.dy)) {
+        x += d.dx; y += d.dy;
+        const t = s.tiles[y][x];
+        if (t === 'spike') { end = 'DEAD'; break; }
+        if (t === 'exit') { end = 'EXIT'; break; }
+        if (t === 'crumble') {
+          const bit = 1 << idx.get(`${x},${y}`)!;
+          if (m & bit) { end = 'DEAD'; break; } // already gone
+          m |= bit;
+        }
+      }
+      if (!end) end = s.tiles[y][x] === 'crumble' ? 'DEAD' : sk(x, y, m);
+      out.push(end);
+      if (end !== 'DEAD' && end !== 'EXIT' && !seen.has(end)) { seen.add(end); q.push([x, y, m]); }
+    }
+    edges.set(from, out);
+  }
+  const good = new Set(['EXIT']);
+  for (let ch = true; ch; ) { ch = false; for (const [f, os] of edges) if (!good.has(f) && os.some((o) => good.has(o))) { good.add(f); ch = true; } }
+  const stuck = [...seen].filter((k) => !good.has(k));
+  return { ok: stuck.length === 0 && good.has(start), states: seen.size };
+}

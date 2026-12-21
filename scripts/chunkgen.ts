@@ -1,6 +1,6 @@
 // Builds and validates one chunk of endless maze. Runs at build time only: finding a chunk
 // that passes every check can take a second on a phone, so the game ships a bank of them.
-import { analyse } from '../src/analyse.ts';
+import { analyse, analyseCrumble } from '../src/analyse.ts';
 import { DIRS, type Dir } from '../src/engine.ts';
 import { CHUNK_H, WORLD_W, chunkSpec, type Spec } from '../src/chunkspec.ts';
 
@@ -162,6 +162,21 @@ export function makeChunk(sp: Spec, sx: number, R: () => number): string[] | nul
     a = analyse(map);
   }
   if (!a.winnable || a.traps.length || a.blockers.length || a.squeezes.length || a.cubeTiming.length || a.deadEnds.length || a.badDots.length) return null;
+
+  // crumbling floor: dots on cells you slide through become tiles that drop away behind you.
+  // each one is kept only if every state of the maze (which tiles have fallen) still leads to the exit.
+  if (sp.crumbles > 0) {
+    const cand: P[] = [];
+    map.forEach((r, y) => r.split('').forEach((c, x) => { if (c === '.' && !stopSet.has(K(x, y))) cand.push([x, y]); }));
+    let placed = 0;
+    for (const [x, y] of cand.sort(() => R() - 0.5)) {
+      if (placed >= sp.crumbles) break;
+      const next = map.slice();
+      next[y] = next[y].slice(0, x) + 'k' + next[y].slice(x + 1);
+      if (analyseCrumble(next).ok && analyse(next).deadEnds.length === 0) { map = next; placed++; }
+    }
+    if (placed < Math.min(sp.crumbles, 1)) return null;
+  }
 
   // a coin now and then, on a dot you have to go out of your way for
   if (R() < 0.6) {

@@ -91,6 +91,7 @@ function addChunk(w: World) {
         case 'c': pick = 'coin'; break;
         case '^': tile = 'spike'; break;
         case 'x': tile = 'pulse'; break;
+        case 'k': tile = 'crumble'; break;
         case 'E': tile = last ? 'exit' : 'floor'; if (!last) w.nextSx = x; break;
         case 'B': tile = 'cube'; s.cubes.push({ x, y, lean: 0, firedAt: -99, limit: lean }); break;
         case 'h': s.enemies.push({ x, y, dir: DIRS.right, t: 0, speed: ENEMY_SPEED }); break;

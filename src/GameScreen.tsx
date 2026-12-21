@@ -103,6 +103,7 @@ type Runtime = {
   score: Score | null;
   overAt: number;
   guide: { route: Stop[]; at: string } | null; // Path Beacon trail, and where it was worked out from
+  crumbled: boolean; // announced the crumbling floor this run
   dark: number; // how dark the maze is now, easing toward the zone's setting
   paused: boolean;
   card: Card | null; // a power-up being explained (the game waits)
@@ -124,7 +125,7 @@ function makeRuntime(def: (typeof LEVELS)[number], endlessSeed: number | null, b
     clock: 0, fx: [], bolt: null, flash: { t0: -9, color: '#fff', a: 0 }, shake: { t0: -9, amp: 0 }, frame: 0,
     world, zone: 0, banner: world && !tutorial ? { text: 'OUTRUN THE SURGE', t0: 0 } : null,
     score: world ? newScore(bestScore) : null, overAt: -1, guide: null,
-    dark: 0, paused: false, card: null, tip: tutorial && world ? { i: 0, t0: 0, dir: firstWay(world.s) } : null, phase: 'playing', reviveAt: 0, revived: false, skin, result: null, shownCards: [],
+    dark: 0, crumbled: false, paused: false, card: null, tip: tutorial && world ? { i: 0, t0: 0, dir: firstWay(world.s) } : null, phase: 'playing', reviveAt: 0, revived: false, skin, result: null, shownCards: [],
   };
 }
 
@@ -344,6 +345,11 @@ export default function GameScreen(props: Props) {
           case 'coin': playSound('coin'); spawn('sparks', e.x, e.y, C.coin); break;
           case 'fruit': spawn('sparks', e.x, e.y, FRUIT_COLOR, true); break;
           case 'beacon': spawn('sparks', e.x, e.y, BEACON_COLOR, true); break;
+          case 'crumble':
+            playSound('crumble');
+            spawn('sparks', e.x, e.y, '#ffb347');
+            if (!r.crumbled && r.world) { r.crumbled = true; r.banner = { text: 'CRUMBLING FLOOR', t0: now }; }
+            break;
           case 'surge':
             playSound('surge');
             buzz('smash');

@@ -123,6 +123,20 @@ for (let seed = 1; seed <= 6; seed++) {
   save('dark', createRenderer(Skia, typeface)(frameOf(s, size, 14, 3, { dark: 1 }), { w: W, h: H, size, pal: paletteFor(3), rock: true }));
   save('dark-half', createRenderer(Skia, typeface)(frameOf(s, size, 14, 3, { dark: 0.5 }), { w: W, h: H, size, pal: paletteFor(3), rock: true }));
 }
+// close-up: crumbling floor (intact, cracking, and fallen)
+{
+  const w = newWorld(3), s = w.s;
+  while (w.chunks < 8) { s.player.y -= 23; growWorld(w); }
+  const cr: [number, number][] = [];
+  s.tiles.forEach((r, y) => r.forEach((tt, x) => { if (tt === 'crumble') cr.push([x, y]); }));
+  cr.sort((a, b) => b[1] - a[1]);
+  const [cx, cy] = cr[0];
+  s.player = { x: cx, y: Math.min(cy + 1, s.rows - 2), dir: null, t: 0 };
+  while (isWall(s, s.player.x, s.player.y) && s.player.x < s.cols - 2) s.player.x++;
+  if (cr[1]) { s.tiles[cr[1][1]][cr[1][0]] = 'pit'; }
+  if (cr[2]) s.crumbling.push({ x: cr[2][0], y: cr[2][1], at: s.time + 0.15 });
+  save('crumble', createRenderer(Skia, typeface)(frameOf(s, size, cy, 3), { w: W, h: H, size, pal: paletteFor(3), rock: true }));
+}
 // close-up: a Path Beacon trail
 {
   const w = newWorld(5), s = w.s;

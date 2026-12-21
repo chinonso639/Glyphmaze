@@ -15,6 +15,7 @@ const SOURCES = {
   unshield: require('../assets/sounds/unshield.wav'),
   reveal: require('../assets/sounds/reveal.wav'),
   surge: require('../assets/sounds/surge.wav'),
+  crumble: require('../assets/sounds/crumble.wav'),
 };
 export type SoundName = keyof typeof SOURCES;
 

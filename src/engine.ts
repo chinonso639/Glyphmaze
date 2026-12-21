@@ -8,7 +8,7 @@ export const DIRS: Record<'up' | 'down' | 'left' | 'right', Dir> = {
   right: { dx: 1, dy: 0 },
 };
 
-export type Tile = 'wall' | 'floor' | 'spike' | 'pulse' | 'exit' | 'cube';
+export type Tile = 'wall' | 'floor' | 'spike' | 'pulse' | 'exit' | 'cube' | 'crumble' | 'pit';
 export type Pickup = 'dot' | 'star' | 'coin' | 'fruit' | 'beacon'; // fruit: Volt Berry, beacon: Path Beacon
 
 export type Mover = {
@@ -26,7 +26,7 @@ export type Cube = { x: number; y: number; lean: number; firedAt: number; limit?
 
 // Things that happened this frame, for sound and visual effects.
 export type GameEvent = {
-  type: 'slide' | 'bump' | 'dot' | 'star' | 'coin' | 'fruit' | 'beacon' | 'unguide' | 'die' | 'win' | 'cube' | 'smash' | 'unshield' | 'surge';
+  type: 'slide' | 'bump' | 'dot' | 'star' | 'coin' | 'fruit' | 'beacon' | 'unguide' | 'die' | 'win' | 'cube' | 'smash' | 'unshield' | 'surge' | 'crumble' | 'fall';
   x: number;
   y: number;
   dir?: Dir;
@@ -56,6 +56,7 @@ export type GameState = {
   pickupVersion: number; // bumps whenever a pickup is taken
   bump: number; // time of last wall hit, for squash effect
   slideFrom: { x: number; y: number } | null; // where the current slide began
+  crumbling: { x: number; y: number; at: number }[]; // cracked floor tiles waiting to fall (game time they go)
   events: GameEvent[];
   endless?: Endless; // only in the endless climb
 };
@@ -133,6 +134,13 @@ export const ENEMY_SPEED = 3.2;
 export const PULSE_PERIOD = 2.4; // seconds; lit for the second half
 export const CUBE_FIRE = 1.2; // seconds the cube's spikes stay out
 export const DEFAULT_LEAN = 1.5;
+// Crumbling floor: it cracks as you step on it and drops away CRUMBLE_DELAY seconds later, leaving a pit.
+// A slide crosses it long before then; coming back the same way means falling.
+export const CRUMBLE_DELAY = 0.35;
+export const crumbleProgress = (s: GameState, x: number, y: number) => {
+  const c = s.crumbling.find((n) => n.x === x && n.y === y);
+  return c ? 1 - Math.max(0, c.at - s.time) / CRUMBLE_DELAY : 0;
+};
 
 export function cubeFiring(c: Cube, time: number) {
   return time - c.firedAt < CUBE_FIRE;
@@ -166,6 +174,7 @@ export function parseLevel(def: LevelDef): GameState {
         case 'c': pick = 'coin'; break;
         case '^': tile = 'spike'; break;
         case 'x': tile = 'pulse'; break;
+        case 'k': tile = 'crumble'; break;
         case 'E': tile = 'exit'; break;
         case 'B': tile = 'cube'; cubes.push({ x, y, lean: 0, firedAt: -99 }); break;
         case 'S': player = { x, y, dir: null, t: 0 }; break;
@@ -182,7 +191,7 @@ export function parseLevel(def: LevelDef): GameState {
   return {
     cols, rows, tiles, pickups, player, enemies, cubes, leanLimit: def.lean ?? DEFAULT_LEAN, totalDots,
     queued: null, dots: 0, stars: 0, coins: 0, time: 0, shieldUntil: 0, guideUntil: 0, shieldTime: SHIELD_TIME, guideTime: GUIDE_TIME,
-    status: 'playing', trail: [], pickupVersion: 0, bump: -1, slideFrom: null, events: [],
+    status: 'playing', trail: [], pickupVersion: 0, bump: -1, slideFrom: null, crumbling: [], events: [],
   };
 }
 
@@ -227,7 +236,11 @@ function enterCell(s: GameState) {
     else s.coins++;
   }
   const tile = s.tiles[y][x];
-  if (!shielded(s) && (tile === 'spike' || (tile === 'pulse' && pulseLit(s.time)) || nextToFiringCube(s, x, y))) die(s);
+  if (tile === 'crumble' && !s.crumbling.some((c) => c.x === x && c.y === y)) {
+    s.crumbling.push({ x, y, at: s.time + CRUMBLE_DELAY });
+    s.events.push({ type: 'crumble', x, y });
+  }
+  if (!shielded(s) && (tile === 'spike' || tile === 'pit' || (tile === 'pulse' && pulseLit(s.time)) || nextToFiringCube(s, x, y))) die(s);
   else if (tile === 'exit') { s.status = 'won'; s.events.push({ type: 'win', x, y }); }
 }
 
@@ -285,6 +298,16 @@ function stepOnce(s: GameState, dt: number) {
   } else if (s.trail.length) {
     s.trail.shift();
   }
+
+  // cracked floor drops away
+  if (s.crumbling.length) {
+    for (const c of s.crumbling) if (s.time >= c.at) {
+      s.tiles[c.y][c.x] = 'pit';
+      s.events.push({ type: 'fall', x: c.x, y: c.y });
+    }
+    s.crumbling = s.crumbling.filter((c) => s.tiles[c.y][c.x] === 'crumble');
+  }
+  if (!p.dir && s.tiles[p.y][p.x] === 'pit' && !shielded(s)) { die(s); return; }
 
   // standing on pulse spikes when they light up
   if (!p.dir && s.tiles[p.y][p.x] === 'pulse' && pulseLit(s.time) && !shielded(s)) {

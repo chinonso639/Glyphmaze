@@ -1,6 +1,6 @@
 import React, { memo } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
-import { GameState, Tile, Pickup, moverPos, pulseLit, PULSE_PERIOD, Cube, cubeFiring, CUBE_FIRE, Endless, pathPos, SERPENT_LEN, SERPENT_BITE, wispAlpha, shielded, shieldLeft, guideLeft } from './engine';
+import { crumbleProgress, GameState, Tile, Pickup, moverPos, pulseLit, PULSE_PERIOD, Cube, cubeFiring, CUBE_FIRE, Endless, pathPos, SERPENT_LEN, SERPENT_BITE, wispAlpha, shielded, shieldLeft, guideLeft } from './engine';
 import { BEACON_COLOR, FRUIT_COLOR } from './hype';
 import { type Stop, trailCells, trailGlow } from './guide';
 import { SKINS, type Skin, skinLook } from './skins';
@@ -281,6 +281,26 @@ export default function Board({ s, size, pal, clock, fx, bolt, seed, rows, rock,
         // arcs crackle across lit pulse spikes
         if (lit && rand() < 0.5) {
           dyn.push(...lightning(rand, x * size + 2, y * size + size * 0.4, x * size + size - 2, y * size + size * 0.4, size, size * 0.15, `pa${x},${y}`, 1.5, '#fff', C.spike));
+        }
+      } else if (t === 'crumble' || t === 'pit') {
+        const pr = t === 'crumble' ? crumbleProgress(s, x, y) : 0, bw = Math.max(1.5, size * 0.06);
+        const jx = pr > 0 ? (hash(Math.floor(clock * 40), x * 7 + y) - 0.5) * size * 0.1 : 0;
+        const d = size * 0.8, cl = (l: number, tp: number, len: number, ang: number, op: number, col: string) => (
+          <View key={`${l}${tp}`} style={{ position: 'absolute', left: x * size + size * 0.1 + jx + l * d, top: y * size + size * 0.1 + tp * d, width: len * d, height: bw, backgroundColor: col, opacity: op, transform: [{ rotate: `${ang}deg` }], transformOrigin: 'left center' } as object} />
+        );
+        dyn.push(
+          <View key={`cr${x},${y}`} style={{ position: 'absolute', left: x * size, top: y * size, width: size, height: size }}>
+            {t === 'pit' ? (
+              <View style={{ position: 'absolute', left: size * 0.1, top: size * 0.1, width: d, height: d, borderRadius: size * 0.1, backgroundColor: 'rgba(0,0,0,0.9)', borderWidth: bw, borderColor: 'rgba(122,32,48,0.8)' }} />
+            ) : (
+              <View style={{ position: 'absolute', left: size * 0.1 + jx, top: size * 0.1, width: d, height: d, borderRadius: size * 0.1, backgroundColor: `rgba(255,179,71,${0.1 + pr * 0.2})`, borderWidth: bw, borderColor: `rgba(255,179,71,${0.55 + pr * 0.45})`, boxShadow: `0 0 ${size * 0.2}px rgba(255,179,71,${0.3 + pr * 0.5})` }} />
+            )}
+          </View>,
+        );
+        if (t === 'crumble') {
+          dyn.push(cl(0.2, 0.15, 0.42, 45, 0.8, '#ffe0a0') as never);
+          dyn.push(cl(0.5, 0.5, 0.36, -20, 0.8, '#ffe0a0') as never);
+          if (pr > 0) dyn.push(cl(0.5, 0.5, 0.4, 110, 0.9, '#ffffff') as never);
         }
       } else if (t === 'exit') {
         const pulse = 0.75 + 0.25 * Math.sin(clock * 5);

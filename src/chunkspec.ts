@@ -10,6 +10,7 @@ export function chunkSpec(k: number) {
     drones: k < 2 ? 0 : Math.min(1 + Math.floor((k - 2) / 3), 4),
     pulses: k < 3 ? 0 : Math.min(1 + Math.floor((k - 3) / 2), 5),
     stubs: k < 1 ? 0 : Math.min(1 + Math.floor(k / 3), 5),
+    crumbles: k < 4 ? 0 : Math.min(1 + Math.floor((k - 4) / 2), 5),
     lean: Math.max(0.8, +(1.6 - k * 0.04).toFixed(2)),
   };
 }
