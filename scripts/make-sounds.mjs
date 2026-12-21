@@ -84,6 +84,11 @@ wav('reveal', 0.75, (t, k, osc) => {
   const f = notes[Math.min(5, Math.floor(k * 9))];
   return (0.35 * Math.sin(osc(f) * Math.PI * 2) + 0.2 * sq(osc(f * 2, 1)) * 0.5 + 0.08 * crackle(0.05)) * Math.min(1, (1 - k) * 2) * 0.6;
 });
+// surge: the Surge sprinting: a rising and falling alarm wail with a low growl
+wav('surge', 1.3, (t, k, osc) => {
+  const f = 520 + 380 * Math.sin(t * 2 * Math.PI * 1.6);
+  return crush(0.4 * sq(osc(f, 0)) + 0.3 * saw(osc(70 + 20 * Math.sin(t * 40), 1)) + 0.1 * crackle(0.2), 7) * Math.min(1, t * 20, (1 - k) * 3) * 0.55;
+});
 // ---- music: two loops of the same length that play together. The danger layer fades in as the Surge closes in.
 const BPM = 128, BEAT = 60 / BPM, BARS = 8, LOOP = BARS * 4 * BEAT;
 const ROOTS = [55, 55, 43.65, 49, 55, 55, 41.2, 49]; // A A F G A A E G (bass, Hz)

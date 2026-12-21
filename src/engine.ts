@@ -26,7 +26,7 @@ export type Cube = { x: number; y: number; lean: number; firedAt: number; limit?
 
 // Things that happened this frame, for sound and visual effects.
 export type GameEvent = {
-  type: 'slide' | 'bump' | 'dot' | 'star' | 'coin' | 'fruit' | 'beacon' | 'unguide' | 'die' | 'win' | 'cube' | 'smash' | 'unshield';
+  type: 'slide' | 'bump' | 'dot' | 'star' | 'coin' | 'fruit' | 'beacon' | 'unguide' | 'die' | 'win' | 'cube' | 'smash' | 'unshield' | 'surge';
   x: number;
   y: number;
   dir?: Dir;
@@ -74,6 +74,9 @@ export type Endless = {
   height: number; // best rows climbed
   wispSeed: number;
   killer?: 'serpent' | 'wisp';
+  burstNext: number; // climb height (m) that sets off the next Surge burst
+  burstStart: number; // game time the current burst begins (the siren sounds BURST_WARN before)
+  burstUntil: number; // game time it ends
 };
 
 export const SERPENT_LEN = 14; // body cells drawn behind the head
@@ -84,8 +87,18 @@ export const WISP_LIFE = 13; // seconds; harmless while fading in/out
 export const WISP_FADE = 1;
 export const WISP_SPEED = 1.35;
 
+// Every BURST_EVERY metres the Surge sprints for BURST_TIME seconds, after a BURST_WARN warning.
+export const BURST_EVERY = 100;
+export const BURST_WARN = 1.6;
+export const BURST_TIME = 4;
+export const BURST_MULT = 1.7;
+export const bursting = (s: GameState) => !!s.endless && s.time >= s.endless.burstStart && s.time < s.endless.burstUntil;
+export const burstWarning = (s: GameState) => !!s.endless && s.time < s.endless.burstStart && s.endless.burstStart - s.time <= BURST_WARN;
+
 export function serpentSpeed(e: Endless) {
-  const base = Math.min(2.4 + e.height * 0.012, 7);
+  // climbs with height, and keeps creeping up after the old cap of 7 cells/s instead of flattening out
+  const raw = 2.4 + e.height * 0.012;
+  const base = raw <= 7 ? raw : 7 + Math.min(2.5, (raw - 7) * 0.25);
   const gap = e.path.length - 1 - e.serpent.h;
   return base + Math.max(0, gap - 20) * 0.4;
 }
@@ -342,9 +355,15 @@ export function starRating(stars: number) {
 // Moves the serpent and wisps; returns true if one of them got the player.
 function stepEndless(s: GameState, e: Endless, dt: number, pp: { x: number; y: number }) {
   e.height = Math.max(e.height, e.startY - s.player.y);
+  if (e.height >= e.burstNext) {
+    e.burstNext += BURST_EVERY;
+    e.burstStart = s.time + BURST_WARN;
+    e.burstUntil = e.burstStart + BURST_TIME;
+    if (s.time >= e.serpent.wake) s.events.push({ type: 'surge', x: s.player.x, y: s.player.y });
+  }
   const sp = e.serpent;
   if (s.time >= sp.wake) {
-    sp.h = Math.min(sp.h + serpentSpeed(e) * dt, e.path.length - 1);
+    sp.h = Math.min(sp.h + serpentSpeed(e) * (bursting(s) ? BURST_MULT : 1) * dt, e.path.length - 1);
     // while you're immortal it can't reach you: it hangs back just behind
     if (shielded(s)) sp.h = Math.min(sp.h, e.path.length - 1 - (SERPENT_BITE + 1.5));
     else for (let i = 0; i <= SERPENT_BITE; i += 0.5) {
@@ -359,7 +378,7 @@ function stepEndless(s: GameState, e: Endless, dt: number, pp: { x: number; y: n
     const side = r(1) < 0.5 ? -1 : 1;
     // they drift in from the left or right edge, around your height
     e.wisps.push({ x: side < 0 ? -1.5 : s.cols + 0.5, y: Math.min(s.rows - 2, s.player.y - 3 + Math.floor(r(2) * 7)), born: s.time, seed: e.wispSeed });
-    e.nextWisp = s.time + Math.max(7, 17 - e.height / 60) + r(3) * 4;
+    e.nextWisp = s.time + Math.max(4.5, 17 - e.height / 45) + r(3) * 3.5;
   }
   e.wisps = e.wisps.filter((w) => s.time - w.born < WISP_LIFE);
   for (const w of e.wisps) {

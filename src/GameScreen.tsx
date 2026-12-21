@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Platform, Pressable, Share, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Beacon, Berry, Star } from './Board';
-import { DIRS, Dir, GameState, isWall, MAX_FRAME, SERPENT_WAKE, guideLeft, guiding, moverPos, parseLevel, shieldLeft, shielded, step, swipe } from './engine';
+import { DIRS, Dir, GameState, burstWarning, bursting, isWall, MAX_FRAME, SERPENT_WAKE, guideLeft, guiding, moverPos, parseLevel, shieldLeft, shielded, step, swipe } from './engine';
 import { Stop, guideRoute } from './guide';
 import { World, WORLD_W, chunkOfRow, chunkTop, growWorld, newWorld } from './endless';
 import { BOLT_FADE, Bolt, FX_LIFE, Frame, Fx, surgeOf } from './frame';
@@ -15,6 +15,7 @@ import { Mission, MissionState, RunStats, missionsFor, recordRun } from './missi
 import { resumeMusic, setIntensity, startMusic, stopMusic } from './music';
 import { REVIVE_COST, SKINS, Skin, runEarnings } from './skins';
 import { playSound } from './sound';
+import { ZONE_CHUNKS, zoneName } from './zones';
 import { C, paletteFor } from './theme';
 
 type Props = {
@@ -67,7 +68,6 @@ const CAM_STIFFNESS = 7; // higher = camera catches up faster
 const CAM_LEAD = 1.6; // tiles to look ahead in the slide direction
 const ENDLESS_EYE = 0.62; // endless: keep the player this far down the screen, to see the climb ahead
 const HUD_EVERY = 1 / 20; // phones: seconds between updates of the score and bars (the maze draws every frame)
-const ZONE_CHUNKS = 2; // endless: the maze changes colour every this many chunks
 
 type Cam = { x: number; y: number; snap: boolean };
 
@@ -289,7 +289,7 @@ export default function GameScreen(props: Props) {
           r.zone = zone;
           const np = paletteFor(zone);
           r.flash = { t0: now, color: np.edge, a: 0.35 };
-          r.banner = { text: `ZONE ${zone + 1}`, t0: now };
+          r.score?.queue.push({ text: `ZONE ${zone + 1}`, sub: zoneName(zone), level: 1 });
           playSound('star');
         }
         if (wasAsleep && s.time >= s.endless!.serpent.wake) {
@@ -338,6 +338,13 @@ export default function GameScreen(props: Props) {
           case 'coin': playSound('coin'); spawn('sparks', e.x, e.y, C.coin); break;
           case 'fruit': spawn('sparks', e.x, e.y, FRUIT_COLOR, true); break;
           case 'beacon': spawn('sparks', e.x, e.y, BEACON_COLOR, true); break;
+          case 'surge':
+            playSound('surge');
+            buzz('smash');
+            r.banner = { text: 'SURGE SPRINT!', t0: now };
+            r.flash = { t0: now, color: C.spike, a: 0.35 };
+            r.shake = { t0: now, amp: 5 };
+            break;
           case 'unguide': playSound('unshield'); r.banner = { text: 'PATH FADES', t0: now }; break; // sound and flash come from the score cue
           case 'smash':
             playSound('smash');
@@ -390,7 +397,7 @@ export default function GameScreen(props: Props) {
           if (r.card) { r.shownCards.push(r.card); live.current.onSeen?.(r.card); }
         }
       }
-      if (r.world) setIntensity(s.status === 'playing' ? surgeOf(s) : 0);
+      if (r.world) setIntensity(s.status === 'playing' ? Math.max(surgeOf(s), bursting(s) || burstWarning(s) ? 1 : 0) : 0);
       // Path Beacon: work the route out again each time you come to a stop, or the maze grows
       if (r.world && guiding(s)) {
         const at = `${s.player.x},${s.player.y},${r.world.chunks}`;

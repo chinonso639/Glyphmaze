@@ -7,8 +7,8 @@
 // is the bottom row of chunk k+1, and its single opening sits right under the next
 // chunk's start cell. In each chunk's own map that opening is the exit 'E'.
 import { BANK } from './chunkbank';
-import { CHUNK_H, LAST_TIER, WORLD_W, chunkSpec } from './chunkspec';
-import { DIRS, type GameState, SERPENT_START, SERPENT_WAKE, type Tile, type Pickup, ENEMY_SPEED, parseLevel } from './engine';
+import { CHUNK_H, LAST_TIER, WORLD_W, breatherTier, chunkSpec, isBreather } from './chunkspec';
+import { BURST_EVERY, DIRS, type GameState, SERPENT_START, SERPENT_WAKE, type Tile, type Pickup, ENEMY_SPEED, parseLevel } from './engine';
 
 export { WORLD_W };
 export const MAX_CHUNKS = 120;
@@ -48,18 +48,18 @@ export function newWorld(seed: number): World {
   s.player = { x: sx, y: startY, dir: null, t: 0 };
   s.endless = {
     path: [{ x: sx, y: startY }], serpent: { h: SERPENT_START, wake: SERPENT_WAKE },
-    wisps: [], nextWisp: 0, startY, height: 0, wispSeed: seed % 1000,
+    wisps: [], nextWisp: 0, startY, height: 0, wispSeed: seed % 1000, burstNext: BURST_EVERY, burstStart: -9, burstUntil: -9,
   };
   return w;
 }
 
 // A ready-made chunk for level k whose start is at column sx. Chunks are stored for the left
 // half only; the right half uses their mirror image, and the middle column uses both.
-function pickChunk(w: World, k: number, sx: number) {
+function pickChunk(w: World, k: number, sx: number, tier: number) {
   const R = mulberry(w.seed * 7919 + k * 104729);
   const mid = (WORLD_W - 1) / 2;
   const flip = sx > mid || (sx === mid && R() < 0.5);
-  const options = BANK[Math.min(k, LAST_TIER)][(flip ? WORLD_W - 1 - sx : sx) - 1];
+  const options = BANK[Math.min(tier, LAST_TIER)][(flip ? WORLD_W - 1 - sx : sx) - 1];
   let i = Math.floor(R() * options.length);
   if (options[i] === w.last) i = (i + 1) % options.length;
   w.last = options[i];
@@ -74,8 +74,10 @@ function addChunk(w: World) {
   const { s } = w;
   const top = chunkTop(k);
   const last = k === MAX_CHUNKS - 1;
-  const map = pickChunk(w, k, w.nextSx);
-  const { lean } = chunkSpec(k);
+  const calm = isBreather(k);
+  const tier = calm ? breatherTier(k) : k;
+  const map = pickChunk(w, k, w.nextSx, tier);
+  const { lean } = chunkSpec(tier);
   // the bottom row belongs to the chunk below (it holds that chunk's exit opening)
   for (let r = 0; r < CHUNK_H - 1; r++) {
     const y = top + r;
@@ -100,7 +102,8 @@ function addChunk(w: World) {
   }
   // a Volt Berry in some chunks, on one of the dots (dots are only ever where you can get to)
   const R = mulberry(w.seed * 31 + k * 977);
-  if (k >= 1 && R() < FRUIT_CHANCE) {
+  // deeper down berries get a little rarer, but a breather always has one
+  if (calm || (k >= 1 && R() < Math.max(0.2, FRUIT_CHANCE - k * 0.006))) {
     const spots: [number, number][] = [];
     for (let y = top; y < top + CHUNK_H - 1; y++) for (let x = 0; x < WORLD_W; x++) if (s.pickups[y][x] === 'dot') spots.push([x, y]);
     if (spots.length) {
