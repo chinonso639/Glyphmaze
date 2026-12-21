@@ -8,6 +8,7 @@ import type { Skia as SkiaInstance, SkCanvas, SkColor, SkFont, SkPaint, SkPath, 
 import { CUBE_FIRE, type Cube, type Endless, type GameState, PULSE_PERIOD, SERPENT_BITE, SERPENT_LEN, cubeFiring, guideLeft, moverPos, pathPos, pulseLit, shieldLeft, shielded, wispAlpha } from './engine';
 import { trailCells, trailGlow } from './guide';
 import { SKINS, skinLook } from './skins';
+import { DARK_ALPHA, DARK_INNER, DARK_OUTER } from './zones';
 import { BOLT_FADE, FX_LIFE, type Frame, hash, surgeOf } from './frame';
 import { BEACON_COLOR, FRUIT_COLOR, HYPE_LIFE } from './hype';
 import { AURA, C, PALETTES, type Palette } from './theme';
@@ -263,6 +264,17 @@ export function createRenderer(Skia: SkiaApi, typeface: SkTypeface | null) {
     }
   });
 
+  // the dark zone's gradient paint (made once per tile size)
+  let dark: { size: number; p: SkPaint } | null = null;
+  const darkPaint = (R: number, size: number) => {
+    if (!dark || dark.size !== size) {
+      const p = Skia.Paint();
+      const clear = Skia.Color('rgba(0,0,0,0)'), black = Skia.Color('#000000');
+      p.setShader(Skia.Shader.MakeRadialGradient({ x: 0, y: 0 }, R, [clear, black, black], [(DARK_INNER * size) / R, (DARK_OUTER * size) / R, 1], 0 /* clamp */));
+      dark = { size, p };
+    }
+    return dark.p;
+  };
   const drop = (b: Band) => { b.walls.dispose(); b.pickups.dispose(); };
   let world: GameState | null = null;
 
@@ -388,6 +400,15 @@ export function createRenderer(Skia: SkiaApi, typeface: SkTypeface | null) {
     const f1 = hash(Math.floor(clock * 14)), dim = f1 > 0.985 ? 0.65 : f1 > 0.96 ? 0.3 : 0;
     if (dim) box(c, 0, y0 * size, s.cols * size, (y1 - y0 + 1) * size, fill('#000000', dim));
     for (const b of strips) c.drawPicture(b.pickups);
+    if (f.dark > 0.01) {
+      // dark zone: black over the maze everywhere but a lit circle around you (hazards are drawn after, so they still show)
+      const pl = moverPos(s.player), R = size * 34, p = darkPaint(R, size);
+      p.setAlphaf(DARK_ALPHA * f.dark);
+      c.save();
+      c.translate((pl.x + 0.5) * size, (pl.y + 0.5) * size);
+      c.drawRect(Skia.XYWHRect(-R, -R, R * 2, R * 2), p);
+      c.restore();
+    }
 
     const lit = pulseLit(s.time), warning = !lit && s.time % PULSE_PERIOD > PULSE_PERIOD / 2 - 0.35;
     for (let y = y0; y <= y1; y++) {

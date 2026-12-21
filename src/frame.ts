@@ -50,6 +50,7 @@ export type Frame = {
   overAge: number;
   guide: Stop[] | null; // Path Beacon trail: the stops of the route up, from the player
   skin: Skin;
+  dark: number; // 0..1: how dark the maze is (dark zones)
   ui?: FrameUi;
 };
 

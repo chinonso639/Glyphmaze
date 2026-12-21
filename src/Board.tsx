@@ -6,10 +6,11 @@ import { type Stop, trailCells, trailGlow } from './guide';
 import { SKINS, type Skin, skinLook } from './skins';
 import { BOLT_FADE, Bolt, FX_LIFE, Fx, hash } from './frame';
 import { AURA, C, Palette } from './theme';
+import { DARK_ALPHA, DARK_INNER, DARK_OUTER } from './zones';
 
 // rows: only draw this band of rows (the endless maze is far too tall to draw whole).
 // rock: give solid rock a faint fill instead of pure black.
-type Props = { s: GameState; size: number; pal: Palette; clock: number; fx: Fx[]; bolt: Bolt | null; seed: number; rows?: [number, number]; rock?: boolean; tilesVersion?: number; guide?: Stop[] | null; skin?: Skin };
+type Props = { s: GameState; size: number; pal: Palette; clock: number; fx: Fx[]; bolt: Bolt | null; seed: number; rows?: [number, number]; rock?: boolean; tilesVersion?: number; guide?: Stop[] | null; skin?: Skin; dark?: number };
 
 // Small seeded RNG so rendering stays pure: same frame seed -> same crackle.
 function makeRng(seed: number) {
@@ -250,7 +251,7 @@ export function Star({ cx, cy, size, color = C.star, glow }: { cx: number; cy: n
 }
 
 // ---------- board ----------
-export default function Board({ s, size, pal, clock, fx, bolt, seed, rows, rock, tilesVersion = 0, guide, skin }: Props) {
+export default function Board({ s, size, pal, clock, fx, bolt, seed, rows, rock, tilesVersion = 0, guide, skin, dark = 0 }: Props) {
   const [y0, y1] = rows ?? [0, s.rows - 1];
   const inView = (y: number) => y >= y0 - 1 && y <= y1 + 1;
   // walls and pickups are drawn in strips of rows, each memoised on its own, so scrolling
@@ -263,6 +264,12 @@ export default function Board({ s, size, pal, clock, fx, bolt, seed, rows, rock,
   const warning = !lit && phase > PULSE_PERIOD / 2 - 0.35; // flicker just before lighting
   const dyn: React.ReactNode[] = [];
   const half = size / 2;
+  if (dark > 0.01) {
+    // dark zone: black over the maze everywhere but a lit circle around you (hazards are drawn on top, so they still show)
+    const pl = moverPos(s.player), R = size * 34;
+    const a = (DARK_INNER * size) / R * 100, b = (DARK_OUTER * size) / R * 100;
+    dyn.push(<View key="dark" style={{ position: 'absolute', left: (pl.x + 0.5) * size - R, top: (pl.y + 0.5) * size - R, width: R * 2, height: R * 2, backgroundImage: `radial-gradient(circle closest-side, rgba(0,0,0,0) ${a}%, rgba(0,0,0,${DARK_ALPHA * dark}) ${b}%)` } as object} />);
+  }
 
   for (let y = Math.max(0, y0); y <= Math.min(s.rows - 1, y1); y++) {
     for (let x = 0; x < s.cols; x++) {

@@ -40,7 +40,7 @@ const frameOf = (s: GameState, size: number, clock: number, seed: number, more: 
   const p = moverPos(s.player), mid = (v: number, view: number, board: number, eye: number) => (board <= view ? (board - view) / 2 : Math.min(Math.max(v - view * eye, 0), board - view));
   return {
     s, clock, seed, camX: mid((p.x + 0.5) * size, W, s.cols * size, 0.5), camY: mid((p.y + 0.5) * size, H, s.rows * size, s.endless ? 0.62 : 0.5),
-    fx: [], bolt: null, flashA: 0, flashColor: '#fff', viewH: H, zone: 0, tilesVersion: 0, banner: null, score: null, overAge: -1, guide: null, skin: SKINS[0], ...more,
+    fx: [], bolt: null, flashA: 0, flashColor: '#fff', viewH: H, zone: 0, tilesVersion: 0, banner: null, score: null, overAge: -1, guide: null, skin: SKINS[0], dark: 0, ...more,
   };
 };
 
@@ -114,6 +114,14 @@ for (let seed = 1; seed <= 6; seed++) {
   let placed = false;
   for (let y = s.player.y - 3; y <= s.player.y + 1 && !placed; y++) for (let x = 0; x < s.cols && !placed; x++) if (s.tiles[y][x] === 'floor' && !(x === s.player.x && y === s.player.y)) { s.pickups[y][x] = 'fruit'; placed = true; }
   save('immortal', createRenderer(Skia, typeface)(frameOf(s, size, 6, 7), { w: W, h: H, size, pal: paletteFor(2), rock: true }));
+}
+// close-up: a dark zone (the maze fades, hazards and the Surge still glow)
+{
+  const w = newWorld(8), s = w.s;
+  for (let t = 0, rest = 0; t < 14; t += DT) { step(s, DT); growWorld(w); s.events.length = 0; if (!s.player.dir && (rest += DT) > 0.25) { const d = plan(s); if (d) swipe(s, d); rest = 0; } }
+  const e = s.endless!; e.serpent.h = e.path.length - 9;
+  save('dark', createRenderer(Skia, typeface)(frameOf(s, size, 14, 3, { dark: 1 }), { w: W, h: H, size, pal: paletteFor(3), rock: true }));
+  save('dark-half', createRenderer(Skia, typeface)(frameOf(s, size, 14, 3, { dark: 0.5 }), { w: W, h: H, size, pal: paletteFor(3), rock: true }));
 }
 // close-up: a Path Beacon trail
 {

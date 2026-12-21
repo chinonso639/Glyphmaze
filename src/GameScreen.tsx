@@ -15,7 +15,7 @@ import { Mission, MissionState, RunStats, missionsFor, recordRun } from './missi
 import { resumeMusic, setIntensity, startMusic, stopMusic } from './music';
 import { REVIVE_COST, SKINS, Skin, runEarnings } from './skins';
 import { playSound } from './sound';
-import { ZONE_CHUNKS, zoneName } from './zones';
+import { ZONE_CHUNKS, isDarkZone, zoneName } from './zones';
 import { C, paletteFor } from './theme';
 
 type Props = {
@@ -103,6 +103,7 @@ type Runtime = {
   score: Score | null;
   overAt: number;
   guide: { route: Stop[]; at: string } | null; // Path Beacon trail, and where it was worked out from
+  dark: number; // how dark the maze is now, easing toward the zone's setting
   paused: boolean;
   card: Card | null; // a power-up being explained (the game waits)
   tip: { i: number; t0: number; dir: 'UP' | 'LEFT' | 'RIGHT' | 'DOWN' } | null; // first-run tutorial step, and the open way to swipe first
@@ -123,7 +124,7 @@ function makeRuntime(def: (typeof LEVELS)[number], endlessSeed: number | null, b
     clock: 0, fx: [], bolt: null, flash: { t0: -9, color: '#fff', a: 0 }, shake: { t0: -9, amp: 0 }, frame: 0,
     world, zone: 0, banner: world && !tutorial ? { text: 'OUTRUN THE SURGE', t0: 0 } : null,
     score: world ? newScore(bestScore) : null, overAt: -1, guide: null,
-    paused: false, card: null, tip: tutorial && world ? { i: 0, t0: 0, dir: firstWay(world.s) } : null, phase: 'playing', reviveAt: 0, revived: false, skin, result: null, shownCards: [],
+    dark: 0, paused: false, card: null, tip: tutorial && world ? { i: 0, t0: 0, dir: firstWay(world.s) } : null, phase: 'playing', reviveAt: 0, revived: false, skin, result: null, shownCards: [],
   };
 }
 
@@ -159,6 +160,7 @@ function snapshot(rt: Runtime): Frame {
     overAge: rt.overAt < 0 ? -1 : rt.clock - rt.overAt,
     guide: rt.guide?.route ?? null,
     skin: rt.skin,
+    dark: rt.dark,
     ui: { paused: rt.paused, card: rt.card, tip: rt.tip ? { ...rt.tip } : null, phase: rt.phase, reviveAt: rt.reviveAt, result: rt.result },
   };
 }
@@ -289,9 +291,13 @@ export default function GameScreen(props: Props) {
           r.zone = zone;
           const np = paletteFor(zone);
           r.flash = { t0: now, color: np.edge, a: 0.35 };
-          r.score?.queue.push({ text: `ZONE ${zone + 1}`, sub: zoneName(zone), level: 1 });
+          if (isDarkZone(zone)) r.score?.queue.push({ text: 'BLACKOUT!', sub: `ZONE ${zone + 1} · THE MAZE FADES · DANGER STILL GLOWS`, level: 2 });
+          else r.score?.queue.push({ text: `ZONE ${zone + 1}`, sub: zoneName(zone), level: 1 });
           playSound('star');
         }
+        // dark zones: the maze fades out and back in (and is lit again once the run is over)
+        const darkTo = s.status === 'playing' && isDarkZone(r.zone) ? 1 : 0;
+        r.dark += Math.sign(darkTo - r.dark) * Math.min(Math.abs(darkTo - r.dark), dt * 1.2);
         if (wasAsleep && s.time >= s.endless!.serpent.wake) {
           playSound('cube');
           r.shake = { t0: now, amp: 6 };
