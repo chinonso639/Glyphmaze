@@ -9,7 +9,7 @@ export const DIRS: Record<'up' | 'down' | 'left' | 'right', Dir> = {
 };
 
 export type Tile = 'wall' | 'floor' | 'spike' | 'pulse' | 'exit' | 'cube';
-export type Pickup = 'dot' | 'star' | 'coin' | 'fruit'; // fruit: the Volt Berry power-up
+export type Pickup = 'dot' | 'star' | 'coin' | 'fruit' | 'beacon'; // fruit: Volt Berry, beacon: Path Beacon
 
 export type Mover = {
   x: number; // current cell
@@ -26,7 +26,7 @@ export type Cube = { x: number; y: number; lean: number; firedAt: number; limit?
 
 // Things that happened this frame, for sound and visual effects.
 export type GameEvent = {
-  type: 'slide' | 'bump' | 'dot' | 'star' | 'coin' | 'fruit' | 'die' | 'win' | 'cube' | 'smash' | 'unshield';
+  type: 'slide' | 'bump' | 'dot' | 'star' | 'coin' | 'fruit' | 'beacon' | 'unguide' | 'die' | 'win' | 'cube' | 'smash' | 'unshield';
   x: number;
   y: number;
   dir?: Dir;
@@ -48,6 +48,7 @@ export type GameState = {
   coins: number;
   time: number;
   shieldUntil: number; // game time the Volt Berry's immortality runs out
+  guideUntil: number; // game time the Path Beacon's trail fades
   status: 'playing' | 'dead' | 'won';
   trail: { x: number; y: number }[];
   pickupVersion: number; // bumps whenever a pickup is taken
@@ -107,6 +108,10 @@ export function wispAlpha(w: Wisp, time: number) {
 export const SHIELD_TIME = 10;
 export const shielded = (s: GameState) => s.status === 'playing' && s.time < s.shieldUntil;
 export const shieldLeft = (s: GameState) => Math.max(0, s.shieldUntil - s.time);
+// Path Beacon: shows a safe way up for GUIDE_TIME seconds (see guide.ts)
+export const GUIDE_TIME = 12;
+export const guiding = (s: GameState) => s.status === 'playing' && s.time < s.guideUntil;
+export const guideLeft = (s: GameState) => Math.max(0, s.guideUntil - s.time);
 
 export const PLAYER_SPEED = 20; // cells / second
 export const ENEMY_SPEED = 3.2;
@@ -161,7 +166,7 @@ export function parseLevel(def: LevelDef): GameState {
 
   return {
     cols, rows, tiles, pickups, player, enemies, cubes, leanLimit: def.lean ?? DEFAULT_LEAN, totalDots,
-    queued: null, dots: 0, stars: 0, coins: 0, time: 0, shieldUntil: 0,
+    queued: null, dots: 0, stars: 0, coins: 0, time: 0, shieldUntil: 0, guideUntil: 0,
     status: 'playing', trail: [], pickupVersion: 0, bump: -1, slideFrom: null, events: [],
   };
 }
@@ -203,6 +208,7 @@ function enterCell(s: GameState) {
     if (pick === 'dot') s.dots++;
     else if (pick === 'star') s.stars++;
     else if (pick === 'fruit') s.shieldUntil = s.time + SHIELD_TIME;
+    else if (pick === 'beacon') s.guideUntil = s.time + GUIDE_TIME;
     else s.coins++;
   }
   const tile = s.tiles[y][x];
@@ -234,9 +240,10 @@ export function step(s: GameState, dt: number) {
 }
 
 function stepOnce(s: GameState, dt: number) {
-  const wasShielded = shielded(s);
+  const wasShielded = shielded(s), wasGuiding = guiding(s);
   s.time += dt;
   if (wasShielded && !shielded(s)) s.events.push({ type: 'unshield', x: s.player.x, y: s.player.y });
+  if (wasGuiding && !guiding(s)) s.events.push({ type: 'unguide', x: s.player.x, y: s.player.y });
 
   // --- player ---
   const p = s.player;

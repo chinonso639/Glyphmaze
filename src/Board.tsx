@@ -1,13 +1,14 @@
 import React, { memo } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
-import { GameState, Tile, Pickup, moverPos, pulseLit, PULSE_PERIOD, Cube, cubeFiring, CUBE_FIRE, Endless, pathPos, SERPENT_LEN, SERPENT_BITE, wispAlpha, shielded, shieldLeft } from './engine';
-import { FRUIT_COLOR } from './hype';
+import { GameState, Tile, Pickup, moverPos, pulseLit, PULSE_PERIOD, Cube, cubeFiring, CUBE_FIRE, Endless, pathPos, SERPENT_LEN, SERPENT_BITE, wispAlpha, shielded, shieldLeft, guideLeft } from './engine';
+import { BEACON_COLOR, FRUIT_COLOR } from './hype';
+import { type Stop, trailCells, trailGlow } from './guide';
 import { BOLT_FADE, Bolt, FX_LIFE, Fx, hash } from './frame';
 import { AURA, C, Palette } from './theme';
 
 // rows: only draw this band of rows (the endless maze is far too tall to draw whole).
 // rock: give solid rock a faint fill instead of pure black.
-type Props = { s: GameState; size: number; pal: Palette; clock: number; fx: Fx[]; bolt: Bolt | null; seed: number; rows?: [number, number]; rock?: boolean; tilesVersion?: number };
+type Props = { s: GameState; size: number; pal: Palette; clock: number; fx: Fx[]; bolt: Bolt | null; seed: number; rows?: [number, number]; rock?: boolean; tilesVersion?: number; guide?: Stop[] | null };
 
 // Small seeded RNG so rendering stays pure: same frame seed -> same crackle.
 function makeRng(seed: number) {
@@ -201,6 +202,8 @@ const Pickups = memo(function Pickups({ pickups, size, pal, y0, y1 }: { pickups:
         out.push(
           <View key={`${x},${y}`} style={{ position: 'absolute', left: cx - d / 2, top: cy - d / 2, width: d, height: d, borderRadius: d / 2, backgroundColor: C.coin, borderWidth: 2, borderColor: '#fff3c4', boxShadow: `0 0 ${d * 0.6}px ${C.coin}` }} />,
         );
+      } else if (p === 'beacon') {
+        out.push(<Beacon key={`${x},${y}`} cx={cx} cy={cy} size={size} />);
       } else if (p === 'fruit') {
         out.push(<Berry key={`${x},${y}`} cx={cx} cy={cy} size={size} />);
       } else {
@@ -210,6 +213,16 @@ const Pickups = memo(function Pickups({ pickups, size, pal, y0, y1 }: { pickups:
   );
   return <>{out}</>;
 });
+
+// the Path Beacon: a golden orb with an arrow pointing up
+export function Beacon({ cx, cy, size }: { cx: number; cy: number; size: number }) {
+  const d = size * 0.72, c = d * 0.36, w = Math.max(2, d * 0.13);
+  return (
+    <View style={{ position: 'absolute', left: cx - d / 2, top: cy - d / 2, width: d, height: d, borderRadius: d, backgroundColor: BEACON_COLOR, borderWidth: Math.max(1.5, size * 0.05), borderColor: '#ffffff', boxShadow: `0 0 ${size * 0.8}px ${BEACON_COLOR}`, alignItems: 'center', justifyContent: 'center' }}>
+      <View style={{ width: c, height: c, borderTopWidth: w, borderLeftWidth: w, borderColor: '#3a2a00', transform: [{ translateY: c * 0.22 }, { rotate: '45deg' }] }} />
+    </View>
+  );
+}
 
 // the Volt Berry: a glowing violet berry with a leaf and a lightning-white shine
 export function Berry({ cx, cy, size }: { cx: number; cy: number; size: number }) {
@@ -236,7 +249,7 @@ export function Star({ cx, cy, size, color = C.star, glow }: { cx: number; cy: n
 }
 
 // ---------- board ----------
-export default function Board({ s, size, pal, clock, fx, bolt, seed, rows, rock, tilesVersion = 0 }: Props) {
+export default function Board({ s, size, pal, clock, fx, bolt, seed, rows, rock, tilesVersion = 0, guide }: Props) {
   const [y0, y1] = rows ?? [0, s.rows - 1];
   const inView = (y: number) => y >= y0 - 1 && y <= y1 + 1;
   // walls and pickups are drawn in strips of rows, each memoised on its own, so scrolling
@@ -361,6 +374,19 @@ export default function Board({ s, size, pal, clock, fx, bolt, seed, rows, rock,
       }
     }
   });
+
+  // Path Beacon trail: glowing arrows along the route up, a ring on the goal
+  if (guide && guide.length > 1) {
+    const ch = size * 0.46, w = Math.max(2.5, size * 0.12);
+    const cells = trailCells(guide);
+    for (const t of cells) {
+      if (!inView(t.y)) continue;
+      const a = trailGlow(t.i, clock) * (guideLeft(s) < 2 && Math.floor(clock * 8) % 2 ? 0.3 : 1);
+      dyn.push(<View key={`gt${t.i}`} style={{ position: 'absolute', left: t.x * size + half - ch / 2, top: t.y * size + half - ch / 2, width: ch, height: ch, borderTopWidth: w, borderRightWidth: w, borderColor: '#fff6c8', opacity: a, filter: `drop-shadow(0 0 ${Math.round(size * 0.15)}px ${BEACON_COLOR})`, transform: [{ rotate: `${Math.atan2(t.dy, t.dx) + Math.PI / 4}rad` }] }} />);
+    }
+    const g = guide[guide.length - 1], r = size * (0.5 + 0.12 * Math.sin(clock * 6));
+    if (inView(g.y)) dyn.push(<View key="goal" style={{ position: 'absolute', left: g.x * size + half - r, top: g.y * size + half - r, width: r * 2, height: r * 2, borderRadius: r, borderWidth: w, borderColor: '#ffffff', boxShadow: `0 0 ${size * 0.6}px ${BEACON_COLOR}` }} />);
+  }
 
   // player: stretches while sliding, squashes on impact, flickers white while charged
   const pp = moverPos(s.player);

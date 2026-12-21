@@ -2,11 +2,12 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Star } from './Board';
-import { DIRS, Dir, GameState, MAX_FRAME, SHIELD_TIME, moverPos, parseLevel, shieldLeft, shielded, step, swipe } from './engine';
-import { World, WORLD_W, chunkOfRow, growWorld, newWorld } from './endless';
+import { DIRS, Dir, GUIDE_TIME, GameState, MAX_FRAME, SHIELD_TIME, guideLeft, guiding, moverPos, parseLevel, shieldLeft, shielded, step, swipe } from './engine';
+import { Stop, guideRoute } from './guide';
+import { World, WORLD_W, chunkOfRow, chunkTop, growWorld, newWorld } from './endless';
 import { BOLT_FADE, Bolt, FX_LIFE, Frame, Fx, surgeOf } from './frame';
 import GameBoard, { BoardHandle, DRAWS_DIRECTLY } from './GameBoard';
-import { FRUIT_COLOR, Score, fmt, newScore, updateScore } from './hype';
+import { BEACON_COLOR, FRUIT_COLOR, Score, fmt, newScore, updateScore } from './hype';
 import { ComboBadge, FinalScore, ScoreCounter } from './HypeFx';
 import { LEVELS } from './levels';
 import { playSound } from './sound';
@@ -70,6 +71,7 @@ type Runtime = {
   banner: { text: string; t0: number } | null;
   score: Score | null;
   overAt: number;
+  guide: { route: Stop[]; at: string } | null; // Path Beacon trail, and where it was worked out from
 };
 
 function makeRuntime(def: (typeof LEVELS)[number], endlessSeed: number | null, bestScore = 0): Runtime {
@@ -78,7 +80,7 @@ function makeRuntime(def: (typeof LEVELS)[number], endlessSeed: number | null, b
     s: world ? world.s : parseLevel(def), reported: false, cam: { x: 0, y: 0, snap: true }, view: { w: 0, h: 0 }, size: 0,
     clock: 0, fx: [], bolt: null, flash: { t0: -9, color: '#fff', a: 0 }, shake: { t0: -9, amp: 0 }, frame: 0,
     world, zone: 0, banner: world ? { text: 'OUTRUN THE SURGE', t0: 0 } : null,
-    score: world ? newScore(bestScore) : null, overAt: -1,
+    score: world ? newScore(bestScore) : null, overAt: -1, guide: null,
   };
 }
 
@@ -105,6 +107,7 @@ function snapshot(rt: Runtime): Frame {
     banner: rt.banner && rt.clock - rt.banner.t0 < 2 ? { text: rt.banner.text, age: rt.clock - rt.banner.t0 } : null,
     score: rt.score ? { ...rt.score, popups: [...rt.score.popups], comboSince: rt.clock - rt.score.comboT, popAge: rt.clock - rt.score.pop } : null,
     overAge: rt.overAt < 0 ? -1 : rt.clock - rt.overAt,
+    guide: rt.guide?.route ?? null,
   };
 }
 
@@ -169,7 +172,7 @@ export default function GameScreen({ index, endless = false, bestHeight = 0, bes
       if (r.score) {
         for (const cue of updateScore(r.score, s, s.events, now, dt, pal.edge)) {
           playSound(cue.sound);
-          const col = cue.sound === 'power' ? FRUIT_COLOR : cue.level === 3 ? C.star : pal.edge;
+          const col = cue.sound === 'power' ? FRUIT_COLOR : cue.sound === 'reveal' ? BEACON_COLOR : cue.level === 3 ? C.star : pal.edge;
           r.flash = { t0: now, color: col, a: cue.flash };
           r.shake = { t0: now, amp: cue.shake };
           if (cue.level >= 2) {
@@ -198,7 +201,9 @@ export default function GameScreen({ index, endless = false, bestHeight = 0, bes
           case 'cube': playSound('cube'); spawn('sparks', e.x, e.y, C.spike); r.shake = { t0: now, amp: 5 }; break;
           case 'star': playSound('star'); spawn('sparks', e.x, e.y, C.star); spawn('burst', e.x, e.y, C.star); break;
           case 'coin': playSound('coin'); spawn('sparks', e.x, e.y, C.coin); break;
-          case 'fruit': spawn('sparks', e.x, e.y, FRUIT_COLOR, true); break; // sound and flash come from the score cue
+          case 'fruit': spawn('sparks', e.x, e.y, FRUIT_COLOR, true); break;
+          case 'beacon': spawn('sparks', e.x, e.y, BEACON_COLOR, true); break;
+          case 'unguide': playSound('unshield'); r.banner = { text: 'PATH FADES', t0: now }; break; // sound and flash come from the score cue
           case 'smash':
             playSound('smash');
             spawn('burst', e.x, e.y, FRUIT_COLOR, true);
@@ -228,6 +233,11 @@ export default function GameScreen({ index, endless = false, bestHeight = 0, bes
         }
       }
       s.events.length = 0;
+      // Path Beacon: work the route out again each time you come to a stop, or the maze grows
+      if (r.world && guiding(s)) {
+        const at = `${s.player.x},${s.player.y},${r.world.chunks}`;
+        if (!s.player.dir && r.guide?.at !== at) r.guide = { route: guideRoute(s, chunkTop(r.world.chunks - 1)), at };
+      } else r.guide = null;
       if (r.bolt && r.bolt.end === null && s.player.dir) {
         const p = moverPos(s.player);
         r.bolt.tx = p.x;
@@ -346,7 +356,8 @@ export default function GameScreen({ index, endless = false, bestHeight = 0, bes
         }}
       >
         <GameBoard ref={board} frame={frame} size={size} pal={pal} />
-        {en && shielded(s) && <ShieldBar left={shieldLeft(s)} clock={frame.clock} />}
+        {en && shielded(s) && <PowerBar label="IMMORTAL" left={shieldLeft(s)} total={SHIELD_TIME} color={FRUIT_COLOR} clock={frame.clock} row={0} />}
+        {en && guiding(s) && <PowerBar label="PATH" left={guideLeft(s)} total={GUIDE_TIME} color={BEACON_COLOR} clock={frame.clock} row={shielded(s) ? 1 : 0} />}
       </View>
 
       {en ? (
@@ -405,15 +416,15 @@ export default function GameScreen({ index, endless = false, bestHeight = 0, bes
   );
 }
 
-// immortality countdown, just above the danger bar; blinks in the last two seconds
-function ShieldBar({ left, clock }: { left: number; clock: number }) {
+// a power-up's countdown at the bottom of the maze; blinks in the last two seconds
+function PowerBar({ label, left, total, color, clock, row }: { label: string; left: number; total: number; color: string; clock: number; row: number }) {
   const ending = left < 2;
   const blink = ending && Math.floor(clock * 8) % 2 === 0;
   return (
-    <View style={styles.shieldRow} pointerEvents="none">
-      <Text style={[styles.shieldText, { opacity: blink ? 0.35 : 1, textShadowColor: FRUIT_COLOR }]}>IMMORTAL {left.toFixed(1)}</Text>
+    <View style={[styles.shieldRow, { bottom: 10 + row * 38 }]} pointerEvents="none">
+      <Text style={[styles.shieldText, { opacity: blink ? 0.35 : 1, textShadowColor: color }]}>{label} {left.toFixed(1)}</Text>
       <View style={[styles.progressBar, { flex: 1, marginHorizontal: 0, marginBottom: 0 }]}>
-        <View style={[styles.progressFill, { backgroundColor: blink ? '#ffffff' : FRUIT_COLOR, width: `${(left / SHIELD_TIME) * 100}%`, boxShadow: `0 0 10px ${FRUIT_COLOR}` }]} />
+        <View style={[styles.progressFill, { backgroundColor: blink ? '#ffffff' : color, width: `${(left / total) * 100}%`, boxShadow: `0 0 10px ${color}` }]} />
       </View>
     </View>
   );

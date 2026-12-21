@@ -1,5 +1,6 @@
 // What one frame of the game looks like: made by GameScreen's loop, drawn by GameBoard.
 import type { GameState } from './engine';
+import type { Stop } from './guide';
 import type { Score } from './hype';
 
 // ---------- effects shared by the game loop and both renderers ----------
@@ -39,6 +40,7 @@ export type Frame = {
   banner: { text: string; age: number } | null;
   score: (Omit<Score, 'queue'> & { comboSince: number; popAge: number }) | null;
   overAge: number;
+  guide: Stop[] | null; // Path Beacon trail: the stops of the route up, from the player
 };
 
 // how close the serpent is: 0 = far behind, 1 = on your tail

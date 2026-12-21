@@ -8,6 +8,7 @@ export const DOT_POINTS = 2;
 export const COIN_POINTS = 100;
 export const FRUIT_POINTS = 250;
 export const SMASH_POINTS = 50;
+export const BEACON_POINTS = 150;
 export const COMBO_WINDOW = 1.8; // seconds to land another climbing slide and keep the chain going
 export const CHAIN_PER_STEP = 3; // climbing slides in a row per +1 multiplier
 export const MAX_COMBO = 10;
@@ -28,6 +29,7 @@ export type Score = {
   beaten: boolean;
   pop: number; // clock time the score last jumped
   fruits: number; // Volt Berries eaten this run
+  beacons: number; // Path Beacons eaten this run
   popups: Popup[];
   hype: Hype | null;
   queue: Omit<Hype, 't0'>[];
@@ -39,19 +41,21 @@ const PHRASES = ['WOW!', 'ELECTRIFYING!', 'SHOCKING!', 'HIGH VOLTAGE!', 'LIGHTNI
   'UNREAL!', 'LEGENDARY!', 'SURGE SLAYER!', 'GODSPEED!', 'OVERLOAD!', 'PURE ENERGY!'];
 const FRUIT_WORDS = ['IMMORTAL!', 'UNTOUCHABLE!', 'INVINCIBLE!', 'GOD MODE!'];
 export const FRUIT_COLOR = '#c46bff';
+const BEACON_WORDS = ['PATH REVEALED!', 'FOLLOW THE LIGHT!', 'SHOW ME THE WAY!', 'ALL-SEEING!'];
+export const BEACON_COLOR = '#ffe66b';
 const COMBO_WORDS: Record<number, string> = { 2: 'NICE!', 3: 'SWEET!', 4: 'ON FIRE!', 6: 'UNSTOPPABLE!', 8: 'INSANE!', 10: 'MAX VOLTAGE!' };
 export const HYPE_LIFE = { 1: 1.0, 2: 1.5, 3: 2.2 } as const;
 
 export function newScore(best: number): Score {
   return {
     score: 0, shown: 0, combo: 1, chain: 0, comboT: -9, lastHeight: 0, slideStartHeight: 0, slideGain: 0,
-    milestone: 0, best, beaten: false, pop: -9, fruits: 0, popups: [], hype: null, queue: [],
+    milestone: 0, best, beaten: false, pop: -9, fruits: 0, beacons: 0, popups: [], hype: null, queue: [],
   };
 }
 
 export const fmt = (n: number) => Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 
-export type Cue = { sound: 'star' | 'win' | 'power'; flash: number; shake: number; level: 1 | 2 | 3 };
+export type Cue = { sound: 'star' | 'win' | 'power' | 'reveal'; flash: number; shake: number; level: 1 | 2 | 3 };
 
 // Call once per frame with this frame's events (before they are cleared).
 // Returns the cues (sound, flash, shake) for anything exciting that happened.
@@ -79,6 +83,11 @@ export function updateScore(sc: Score, s: GameState, events: GameEvent[], clock:
       sc.popups.push({ text: `+${FRUIT_POINTS}`, x: ev.x, y: ev.y, t0: clock, color: FRUIT_COLOR, big: true });
       sc.queue.unshift({ text: FRUIT_WORDS[(sc.fruits - 1) % FRUIT_WORDS.length], sub: '10 SECONDS OF POWER', level: 2 });
       cues.push({ sound: 'power', flash: 0.4, shake: 8, level: 2 });
+    } else if (ev.type === 'beacon') {
+      sc.score += BEACON_POINTS; sc.pop = clock; sc.beacons++;
+      sc.popups.push({ text: `+${BEACON_POINTS}`, x: ev.x, y: ev.y, t0: clock, color: BEACON_COLOR, big: true });
+      sc.queue.unshift({ text: BEACON_WORDS[(sc.beacons - 1) % BEACON_WORDS.length], sub: 'FOLLOW THE ARROWS UP', level: 2 });
+      cues.push({ sound: 'reveal', flash: 0.35, shake: 5, level: 2 });
     } else if (ev.type === 'smash') {
       sc.score += SMASH_POINTS * sc.combo; sc.pop = clock;
       sc.popups.push({ text: `SMASH +${SMASH_POINTS * sc.combo}`, x: ev.x, y: ev.y, t0: clock, color: FRUIT_COLOR, big: true });

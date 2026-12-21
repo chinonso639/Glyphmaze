@@ -13,6 +13,7 @@ import { DIRS, type GameState, SERPENT_START, SERPENT_WAKE, type Tile, type Pick
 export { WORLD_W };
 export const MAX_CHUNKS = 120;
 export const FRUIT_CHANCE = 0.4; // share of chunks (after the first) with a Volt Berry
+export const BEACON_CHANCE = 0.3; // share of chunks (from the third) with a Path Beacon
 export const WORLD_ROWS = CHUNK_H + (MAX_CHUNKS - 1) * (CHUNK_H - 1);
 
 function mulberry(seed: number) {
@@ -27,7 +28,7 @@ function mulberry(seed: number) {
 // The live world: one big GameState that grows upward a chunk at a time.
 export type World = { s: GameState; chunks: number; nextSx: number; seed: number; last: string }; // last: the chunk used most recently
 
-const chunkTop = (k: number) => WORLD_ROWS - CHUNK_H - k * (CHUNK_H - 1);
+export const chunkTop = (k: number) => WORLD_ROWS - CHUNK_H - k * (CHUNK_H - 1);
 export const chunkOfRow = (y: number) => Math.max(0, Math.floor((WORLD_ROWS - CHUNK_H - y + CHUNK_H - 2) / (CHUNK_H - 1)));
 
 export function newWorld(seed: number): World {
@@ -105,6 +106,16 @@ function addChunk(w: World) {
     if (spots.length) {
       const [x, y] = spots[Math.floor(R() * spots.length)];
       s.pickups[y][x] = 'fruit';
+      s.totalDots--;
+    }
+  }
+  if (k >= 2 && R() < BEACON_CHANCE) {
+    // low in the chunk, so the trail has the most maze to show
+    const spots: [number, number][] = [];
+    for (let y = top + 12; y < top + CHUNK_H - 1; y++) for (let x = 0; x < WORLD_W; x++) if (s.pickups[y][x] === 'dot') spots.push([x, y]);
+    if (spots.length) {
+      const [x, y] = spots[Math.floor(R() * spots.length)];
+      s.pickups[y][x] = 'beacon';
       s.totalDots--;
     }
   }

@@ -5,9 +5,10 @@
 // A web boxShadow of blur B is a blur of sigma B / 2 here.
 // Skia is passed in, so scripts/render-check.ts can run this same code on a computer.
 import type { Skia as SkiaInstance, SkCanvas, SkColor, SkFont, SkPaint, SkPath, SkPicture, SkTypeface } from '@shopify/react-native-skia';
-import { CUBE_FIRE, type Cube, type Endless, type GameState, PULSE_PERIOD, SERPENT_BITE, SERPENT_LEN, cubeFiring, moverPos, pathPos, pulseLit, shieldLeft, shielded, wispAlpha } from './engine';
+import { CUBE_FIRE, type Cube, type Endless, type GameState, PULSE_PERIOD, SERPENT_BITE, SERPENT_LEN, cubeFiring, guideLeft, moverPos, pathPos, pulseLit, shieldLeft, shielded, wispAlpha } from './engine';
+import { trailCells, trailGlow } from './guide';
 import { BOLT_FADE, FX_LIFE, type Frame, hash, surgeOf } from './frame';
-import { FRUIT_COLOR, HYPE_LIFE } from './hype';
+import { BEACON_COLOR, FRUIT_COLOR, HYPE_LIFE } from './hype';
 import { AURA, C, PALETTES, type Palette } from './theme';
 
 type SkiaApi = typeof SkiaInstance;
@@ -127,6 +128,19 @@ export function createRenderer(Skia: SkiaApi, typeface: SkTypeface | null) {
     c.drawPath(spikePath, fill(col, a));
     c.restore();
   };
+  // the Path Beacon (Board.tsx draws the same): a golden orb with an arrow pointing up
+  const chevronUp = (() => { const b = Skia.PathBuilder.Make(); b.moveTo(-0.5, 0.25).lineTo(0, -0.25).lineTo(0.5, 0.25); return b.build(); })();
+  const beacon = (c: SkCanvas, cx: number, cy: number, size: number) => {
+    const d = size * 0.72, r = d / 2;
+    circle(c, cx, cy, r, blur(BEACON_COLOR, size * 0.4));
+    circle(c, cx, cy, r, fill('#ffffff'));
+    circle(c, cx, cy, r - Math.max(1.5, size * 0.05), fill(BEACON_COLOR));
+    c.save();
+    c.translate(cx, cy);
+    c.scale(d * 0.5, d * 0.5);
+    c.drawPath(chevronUp, stroke('#3a2a00', 0.26));
+    c.restore();
+  };
   // the Volt Berry (Board.tsx draws the same)
   const berry = (c: SkCanvas, cx: number, cy: number, size: number) => {
     const d = size * 0.72, r = d / 2, y = cy + size * 0.06, leaf = size * 0.26;
@@ -243,6 +257,7 @@ export function createRenderer(Skia: SkiaApi, typeface: SkTypeface | null) {
           circle(c, cx, cy, r - 2, fill(C.coin));
         } else if (p === 'star') star(c, cx, cy, size * 0.7);
         else if (p === 'fruit') berry(c, cx, cy, size);
+        else if (p === 'beacon') beacon(c, cx, cy, size);
       }
     }
   });
@@ -450,6 +465,27 @@ export function createRenderer(Skia: SkiaApi, typeface: SkTypeface | null) {
           const a = hash(x.seed, j) * Math.PI * 2, r0 = (0.6 + hash(x.seed, j + 50)) * size * (x.big ? 2.2 : 1.1) * k, r1 = r0 + size * 0.3 * (1 - k);
           line(c, cx + Math.cos(a) * r0, cy + Math.sin(a) * r0, cx + Math.cos(a) * r1, cy + Math.sin(a) * r1, Math.max(1.5, size * 0.05), '#ffffff', x.color, 1 - k);
         }
+      }
+    }
+
+    // Path Beacon trail: glowing arrows along the route up, a ring on the goal
+    if (f.guide && f.guide.length > 1) {
+      const blink = guideLeft(s) < 2 && Math.floor(clock * 8) % 2 ? 0.3 : 1, ch = size * 0.3;
+      for (const t of trailCells(f.guide)) {
+        if (!seen(t.y)) continue;
+        const a = trailGlow(t.i, clock) * blink;
+        c.save();
+        c.translate(t.x * size + half, t.y * size + half);
+        c.rotate((Math.atan2(t.dy, t.dx) * 180) / Math.PI + 90, 0, 0);
+        c.scale(ch * 1.7, ch * 1.7);
+        c.drawPath(chevronUp, stroke(BEACON_COLOR, 0.6, 0.4 * a));
+        c.drawPath(chevronUp, stroke('#fff6c8', 0.22, a));
+        c.restore();
+      }
+      const g = f.guide[f.guide.length - 1], r = size * (0.5 + 0.12 * Math.sin(clock * 6)), w = Math.max(2, size * 0.09);
+      if (seen(g.y)) {
+        outerGlow(c, g.x * size + half, g.y * size + half, r, blur(BEACON_COLOR, size * 0.3));
+        c.drawCircle(g.x * size + half, g.y * size + half, r - w / 2, stroke('#ffffff', w));
       }
     }
 

@@ -78,4 +78,10 @@ wav('smash', 0.25, (t, k, osc) => {
 });
 // unshield: the power running out, a short falling wobble
 wav('unshield', 0.4, (t, k, osc) => saw(osc(900 * Math.pow(0.25, k) * (1 + 0.1 * Math.sin(t * 70)))) * (1 - k) * 0.35);
+// reveal: eating a Path Beacon, a sparkling run of rising chimes
+wav('reveal', 0.75, (t, k, osc) => {
+  const notes = [784, 988, 1175, 1568, 1976, 2349];
+  const f = notes[Math.min(5, Math.floor(k * 9))];
+  return (0.35 * Math.sin(osc(f) * Math.PI * 2) + 0.2 * sq(osc(f * 2, 1)) * 0.5 + 0.08 * crackle(0.05)) * Math.min(1, (1 - k) * 2) * 0.6;
+});
 console.log('sounds written');

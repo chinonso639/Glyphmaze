@@ -3,7 +3,8 @@
 // Run: node --import ./scripts/ts-resolve.mjs --experimental-strip-types --no-warnings scripts/render-check.ts <out folder> [font.ttf]
 import { createRequire } from 'node:module';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { newWorld, growWorld, chunkOfRow, WORLD_W } from '../src/endless.ts';
+import { newWorld, growWorld, chunkOfRow, chunkTop, WORLD_W } from '../src/endless.ts';
+import { guideRoute } from '../src/guide.ts';
 import { DIRS, isWall, moverPos, parseLevel, step, swipe, type Dir, type GameState } from '../src/engine.ts';
 import type { Frame } from '../src/frame.ts';
 import { newScore, updateScore } from '../src/hype.ts';
@@ -38,7 +39,7 @@ const frameOf = (s: GameState, size: number, clock: number, seed: number, more: 
   const p = moverPos(s.player), mid = (v: number, view: number, board: number, eye: number) => (board <= view ? (board - view) / 2 : Math.min(Math.max(v - view * eye, 0), board - view));
   return {
     s, clock, seed, camX: mid((p.x + 0.5) * size, W, s.cols * size, 0.5), camY: mid((p.y + 0.5) * size, H, s.rows * size, s.endless ? 0.62 : 0.5),
-    fx: [], bolt: null, flashA: 0, flashColor: '#fff', viewH: H, zone: 0, tilesVersion: 0, banner: null, score: null, overAge: -1, ...more,
+    fx: [], bolt: null, flashA: 0, flashColor: '#fff', viewH: H, zone: 0, tilesVersion: 0, banner: null, score: null, overAge: -1, guide: null, ...more,
   };
 };
 
@@ -112,6 +113,15 @@ for (let seed = 1; seed <= 6; seed++) {
   let placed = false;
   for (let y = s.player.y - 3; y <= s.player.y + 1 && !placed; y++) for (let x = 0; x < s.cols && !placed; x++) if (s.tiles[y][x] === 'floor' && !(x === s.player.x && y === s.player.y)) { s.pickups[y][x] = 'fruit'; placed = true; }
   save('immortal', createRenderer(Skia, typeface)(frameOf(s, size, 6, 7), { w: W, h: H, size, pal: paletteFor(2), rock: true }));
+}
+// close-up: a Path Beacon trail
+{
+  const w = newWorld(5), s = w.s;
+  for (let t = 0, rest = 0; t < 4; t += DT) { step(s, DT); growWorld(w); s.events.length = 0; if (!s.player.dir && (rest += DT) > 0.25) { const d = plan(s); if (d) swipe(s, d); rest = 0; } }
+  s.guideUntil = s.time + 8;
+  const route = guideRoute(s, chunkTop(w.chunks - 1));
+  console.log(`beacon trail: ${route.length - 1} slides, up ${s.player.y - route[route.length - 1].y} rows`);
+  save('beacon', createRenderer(Skia, typeface)(frameOf(s, size, 4, 9, { guide: route }), { w: W, h: H, size, pal: paletteFor(1), rock: true }));
 }
 // every normal stage too, so they still work when they come back
 for (let i = 0; i < LEVELS.length; i++) {

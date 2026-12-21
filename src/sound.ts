@@ -13,6 +13,7 @@ const SOURCES = {
   power: require('../assets/sounds/power.wav'),
   smash: require('../assets/sounds/smash.wav'),
   unshield: require('../assets/sounds/unshield.wav'),
+  reveal: require('../assets/sounds/reveal.wav'),
 };
 export type SoundName = keyof typeof SOURCES;
 
