@@ -2,6 +2,7 @@
 // which only delays you). Mazes can have one-way slides, so a dot you could reach
 // in theory may be impossible to grab in the same run as the others.
 // Run: node --experimental-strip-types scripts/one-run.ts
+import { pathToFileURL } from 'node:url';
 import { LEVELS } from '../src/levels.ts';
 import { parseLevel, isWall, DIRS } from '../src/engine.ts';
 
@@ -70,7 +71,7 @@ export function oneRun(map: string[]) {
   return { total: all.length, max: got.size, missed: all.filter((d) => !got.has(d)) };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
 let bad = 0;
 LEVELS.forEach((def, i) => {
   const r = oneRun(def.map);

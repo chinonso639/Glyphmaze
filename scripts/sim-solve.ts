@@ -3,6 +3,7 @@
 // it must still work if the swipe comes JITTER seconds early or late, and you must be
 // able to stand at the landing spot for a moment without getting zapped.
 // Run: node --experimental-strip-types scripts/sim-solve.ts
+import { pathToFileURL } from 'node:url';
 import { LEVELS } from '../src/levels.ts';
 import { parseLevel, step, swipe, DIRS, type GameState, type Dir } from '../src/engine.ts';
 const DT = 1 / 60;
@@ -69,7 +70,7 @@ export function solve(def: { name: string; map: string[]; lean?: number }, want 
   return best;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   let bad = 0;
   LEVELS.forEach((def, i) => {
     const r = solve(def);

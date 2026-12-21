@@ -13,8 +13,17 @@ fires spikes into all four neighbouring tiles.
 
 ```bash
 npm install
-npx expo start        # scan the QR code with Expo Go, or press i / a / w
+npx expo start        # opens in the development build on your phone; press w for web
 ```
+
+The phone version needs its own app build, not Expo Go:
+
+```bash
+npx eas-cli@latest build -p android --profile preview       # full speed, runs without a computer: use this to judge smoothness
+npx eas-cli@latest build -p android --profile development   # connects to `npx expo start`; slower, for coding
+```
+
+Make a new build after adding or updating a library with native code.
 
 On web you can also use the arrow keys or WASD, and press R to restart.
 
@@ -25,7 +34,9 @@ On web you can also use the arrow keys or WASD, and press R to restart.
 | `App.tsx` | Switches between menu and game, saves progress |
 | `src/engine.ts` | Game rules: sliding, pickups, hazards, drones (no React) |
 | `src/levels.ts` | The 10 stages as ASCII maps (legend at the top) |
-| `src/Board.tsx` | Draws the maze, pickups, drones and the player |
+| `src/GameBoard.native.tsx`, `src/render.ts` | Phones: draw the whole board on one Skia canvas |
+| `src/GameBoard.tsx`, `src/Board.tsx` | Web: draw the board with views |
+| `src/frame.ts` | What one frame holds, shared by both renderers |
 | `src/GameScreen.tsx` | Game loop, swipe and keyboard input, HUD, win/lose panels |
 | `src/MenuScreen.tsx` | Title and stage select |
 | `src/storage.ts` | Saves progress with AsyncStorage |
@@ -60,6 +71,17 @@ node --import ./scripts/ts-resolve.mjs --experimental-strip-types scripts/gen-le
 scripts/build-web.sh        # static site in dist-web/ with relative paths
 ```
 
+## Drawing on phones
+
+The game loop hands each frame straight to Skia; React only refreshes the score and menus
+(20 times a second). Walls and pickups are recorded once per 6 rows and replayed, and glows
+are gradients or see-through layers, never blurs. A change to how something looks has to be
+made in both `src/render.ts` and the web files. To see the phone version without a phone:
+
+```bash
+node --import ./scripts/ts-resolve.mjs --experimental-strip-types scripts/render-check.ts out-folder   # saves PNGs, reports work per frame
+```
+
 ## Sounds
 
 The sound effects are synthesized by `scripts/make-sounds.mjs` into `assets/sounds/`.
@@ -67,10 +89,13 @@ The sound effects are synthesized by `scripts/make-sounds.mjs` into `assets/soun
 ## Endless climb
 
 `src/endless.ts` builds an endless, ever-taller maze out of 24-row chunks joined by a
-one-tile shaft (chunk k's exit sits right under chunk k+1's start). Each chunk is
-generated at runtime and kept only if it passes the checks in `src/analyse.ts`:
-winnable, no dead-end traps, no corridor drones, no spike-cube squeezes, and (endless
-only) no route out of a cube-side spot that needs waiting on a pulse spike or drone.
+one-tile shaft (chunk k's exit sits right under chunk k+1's start). Building chunks is too
+slow for a phone mid-game, so `src/chunkbank.ts` holds about a thousand ready-made ones and
+the game picks from it (also mirrored left to right). `scripts/gen-chunks.ts` writes that
+file, keeping only chunks that pass the checks in `src/analyse.ts`: winnable, no dead-end
+traps, no corridor drones, no spike-cube squeezes, and (endless only) no route out of a
+cube-side spot that needs waiting on a pulse spike or drone. Run it again after changing
+`src/chunkspec.ts` or `scripts/chunkgen.ts`.
 Difficulty grows with each chunk; the colour changes every two chunks.
 
 Chasers live in `src/engine.ts` (`stepEndless`):

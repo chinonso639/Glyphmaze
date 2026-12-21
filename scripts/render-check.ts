@@ -1,0 +1,114 @@
+// Runs the phone renderer (src/render.ts) on a computer: plays the endless climb, draws
+// frames with CanvasKit, saves some as PNGs to look at, and reports how much work a frame is.
+// Run: node --import ./scripts/ts-resolve.mjs --experimental-strip-types --no-warnings scripts/render-check.ts <out folder> [font.ttf]
+import { createRequire } from 'node:module';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { newWorld, growWorld, chunkOfRow, WORLD_W } from '../src/endless.ts';
+import { DIRS, isWall, moverPos, parseLevel, step, swipe, type Dir, type GameState } from '../src/engine.ts';
+import type { Frame } from '../src/frame.ts';
+import { newScore, updateScore } from '../src/hype.ts';
+import { LEVELS } from '../src/levels.ts';
+import { createRenderer } from '../src/render.ts';
+import { paletteFor } from '../src/theme.ts';
+
+const out = process.argv[2], fontFile = process.argv[3] ?? 'C:/Windows/Fonts/ariblk.ttf';
+mkdirSync(out, { recursive: true });
+const req = createRequire(import.meta.url);
+const CanvasKit = await req('canvaskit-wasm/bin/full/canvaskit')();
+const { JsiSkApi } = req('@shopify/react-native-skia/lib/commonjs/skia/web/JsiSkia.js');
+const { JsiSkCanvas } = req('@shopify/react-native-skia/lib/commonjs/skia/web/JsiSkCanvas.js');
+const Skia = JsiSkApi(CanvasKit);
+let calls = 0;
+for (const name of Object.getOwnPropertyNames(JsiSkCanvas.prototype)) {
+  const fn = JsiSkCanvas.prototype[name];
+  if (name !== 'constructor' && typeof fn === 'function') JsiSkCanvas.prototype[name] = function (...a: unknown[]) { calls++; return fn.apply(this, a); };
+}
+const typeface = Skia.Typeface.MakeFreeTypeFaceFromData(Skia.Data.fromBytes(new Uint8Array(readFileSync(fontFile))));
+
+const W = 384, H = 680, PX = 2; // an S22+ sized board
+function save(name: string, pic: ReturnType<ReturnType<typeof createRenderer>>) {
+  const surface = Skia.Surface.Make(W * PX, H * PX)!;
+  const c = surface.getCanvas();
+  c.scale(PX, PX);
+  c.drawPicture(pic);
+  surface.flush();
+  writeFileSync(`${out}/${name}.png`, surface.makeImageSnapshot().encodeToBytes());
+}
+const frameOf = (s: GameState, size: number, clock: number, seed: number, more: Partial<Frame> = {}): Frame => {
+  const p = moverPos(s.player), mid = (v: number, view: number, board: number, eye: number) => (board <= view ? (board - view) / 2 : Math.min(Math.max(v - view * eye, 0), board - view));
+  return {
+    s, clock, seed, camX: mid((p.x + 0.5) * size, W, s.cols * size, 0.5), camY: mid((p.y + 0.5) * size, H, s.rows * size, s.endless ? 0.62 : 0.5),
+    fx: [], bolt: null, flashA: 0, flashColor: '#fff', viewH: H, zone: 0, tilesVersion: 0, banner: null, score: null, overAge: -1, ...more,
+  };
+};
+
+// best next slide: towards the highest reachable stop
+function plan(s: GameState): Dir | null {
+  const K = (x: number, y: number) => y * 100 + x, start: [number, number] = [s.player.x, s.player.y];
+  const first = new Map<number, Dir | null>([[K(...start), null]]), q = [start];
+  let best: Dir | null = null, by = s.player.y;
+  while (q.length) {
+    const [x0, y0] = q.shift()!;
+    for (const d of Object.values(DIRS)) {
+      let x = x0, y = y0, dead = false;
+      while (!isWall(s, x + d.dx, y + d.dy)) { x += d.dx; y += d.dy; if (s.tiles[y][x] === 'spike') { dead = true; break; } }
+      if (dead || first.has(K(x, y))) continue;
+      const f = first.get(K(x0, y0)) ?? d;
+      first.set(K(x, y), f);
+      if (y < by) { by = y; best = f; }
+      q.push([x, y]);
+    }
+  }
+  return best;
+}
+
+const size = Math.floor(W / WORLD_W), DT = 1 / 120;
+const work: number[] = [], ms: number[] = [];
+let shots = 0;
+for (let seed = 1; seed <= 6; seed++) {
+  const render = createRenderer(Skia, typeface);
+  const w = newWorld(seed), s = w.s, sc = newScore(800);
+  let rest = 0, clock = 0, n = 0, fx: Frame['fx'] = [], bolt: Frame['bolt'] = null, died = 0;
+  const snap = new Set([0.4, 1.5, 6, 15, 30].map((t) => Math.round(t / DT)));
+  while (clock < 60 && died < 0.15) {
+    step(s, DT); growWorld(w); clock += DT; n++;
+    if (s.status !== 'playing') died += DT;
+    if (!s.player.dir && s.status === 'playing' && (rest += DT) > 0.25) { const d = plan(s); if (d) swipe(s, d); rest = 0; }
+    updateScore(sc, s, s.events, clock, DT, '#00f0ff');
+    for (const e of s.events) {
+      if (e.type === 'slide') bolt = { fx: e.x, fy: e.y, tx: e.x, ty: e.y, end: null };
+      if (e.type === 'slide' || e.type === 'die') fx.push({ kind: 'burst', x: e.x, y: e.y, t0: clock, color: '#00f0ff', big: e.type === 'die', seed: n });
+      if (e.type === 'bump' || e.type === 'die') { fx.push({ kind: 'sparks', x: e.x, y: e.y, t0: clock, color: '#00f0ff', seed: n }); if (bolt) bolt.end = clock; }
+    }
+    s.events.length = 0;
+    if (bolt && bolt.end === null) { const p = moverPos(s.player); bolt.tx = p.x; bolt.ty = p.y; }
+    if (bolt?.end != null && clock - bolt.end > 0.18) bolt = null;
+    fx = fx.filter((f) => clock - f.t0 < 0.4);
+    const zone = Math.floor(chunkOfRow(s.player.y) / 2);
+    const f = frameOf(s, size, clock, n, { fx, bolt, zone, banner: clock < 2 ? { text: 'OUTRUN THE SURGE', age: clock } : null, score: { ...sc, comboSince: 0, popAge: 0 } });
+    calls = 0;
+    const t = performance.now(), pic = render(f, { w: W, h: H, size, pal: paletteFor(zone), rock: true });
+    ms.push(performance.now() - t); work.push(calls);
+    const hyped = sc.hype && sc.hype.level >= 2 && Math.abs(clock - sc.hype.t0 - 0.4) < DT / 2;
+    if ((seed <= 2 && snap.has(n)) || (hyped && shots++ < 2) || (died && died <= DT * 1.5 && seed <= 2)) save(`s${seed}-${clock.toFixed(2)}${hyped ? '-hype' : died ? '-die' : ''}`, pic);
+    pic.dispose();
+  }
+  console.log(`seed ${seed}: ${clock.toFixed(0)}s, ${s.endless!.height} m, ${s.status}`);
+}
+// close-up: the serpent on the player's tail with a wisp ahead
+{
+  const w = newWorld(3), s = w.s;
+  for (let t = 0, rest = 0; t < 9; t += DT) { step(s, DT); growWorld(w); s.events.length = 0; if (!s.player.dir && (rest += DT) > 0.25) { const d = plan(s); if (d) swipe(s, d); rest = 0; } }
+  const e = s.endless!, p = moverPos(s.player);
+  e.serpent.h = e.path.length - 3;
+  e.wisps.push({ x: p.x + (p.x > 7 ? -3 : 3), y: p.y - 4, born: s.time - 2, seed: 1 });
+  save('closeup', createRenderer(Skia, typeface)(frameOf(s, size, 9, 5), { w: W, h: H, size, pal: paletteFor(4), rock: true }));
+}
+// every normal stage too, so they still work when they come back
+for (let i = 0; i < LEVELS.length; i++) {
+  const s = parseLevel(LEVELS[i]), sz = Math.floor(W / 9), pic = createRenderer(Skia, typeface)(frameOf(s, sz, 1, 1), { w: W, h: H, size: sz, pal: paletteFor(i), rock: false });
+  if (i === 9 || i === 17) save(`stage${i + 1}`, pic);
+}
+const pct = (a: number[], p: number) => a.slice().sort((x, y) => x - y)[Math.floor((a.length - 1) * p)];
+console.log(`${work.length} frames. draw calls: typical ${pct(work, 0.5)}, 99% under ${pct(work, 0.99)}, most ${Math.max(...work)}`);
+console.log(`time to record here: typical ${pct(ms, 0.5).toFixed(2)} ms, 99% under ${pct(ms, 0.99).toFixed(2)} ms, most ${Math.max(...ms).toFixed(1)} ms`);

@@ -1,12 +1,13 @@
 // Finds dots that can't be collected on a winnable route, and dead-end "trap" spots
 // (places you can stop at but can never reach the exit from).
 // Run: node --import ./scripts/ts-resolve.mjs --experimental-strip-types scripts/audit.ts [--fix]
+import { pathToFileURL } from 'node:url';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { LEVELS } from '../src/levels.ts';
 import { analyse } from '../src/analyse.ts';
 export { analyse };
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
 const fix = process.argv.includes('--fix');
 let src = readFileSync('src/levels.ts', 'utf8');
 let problems = 0;

@@ -1,28 +1,8 @@
 import React, { memo } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
 import { GameState, Tile, Pickup, moverPos, pulseLit, PULSE_PERIOD, Cube, cubeFiring, CUBE_FIRE, Endless, pathPos, SERPENT_LEN, SERPENT_BITE, wispAlpha } from './engine';
+import { BOLT_FADE, Bolt, FX_LIFE, Fx, hash } from './frame';
 import { C, Palette } from './theme';
-
-// ---------- effects shared with GameScreen ----------
-export type Fx = {
-  kind: 'burst' | 'sparks';
-  x: number; // cell coords (centre of cell = x + 0.5)
-  y: number;
-  t0: number; // clock time when spawned
-  color: string;
-  big?: boolean;
-  seed: number;
-};
-export type Bolt = { fx: number; fy: number; tx: number; ty: number; end: number | null };
-
-export const FX_LIFE = { burst: 0.28, sparks: 0.4 };
-export const BOLT_FADE = 0.18;
-
-// cheap deterministic hash → 0..1
-export const hash = (a: number, b = 0) => {
-  const v = Math.sin(a * 12.9898 + b * 78.233) * 43758.5453;
-  return v - Math.floor(v);
-};
 
 // rows: only draw this band of rows (the endless maze is far too tall to draw whole).
 // rock: give solid rock a faint fill instead of pure black.

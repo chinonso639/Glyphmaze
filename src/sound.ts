@@ -1,3 +1,4 @@
+import { AppState, Platform } from 'react-native';
 import { createAudioPlayer, setAudioModeAsync, type AudioPlayer } from 'expo-audio';
 
 const SOURCES = {
@@ -32,6 +33,10 @@ function init() {
   }
 }
 
+const started = new Set<AudioPlayer>();
+// Android pauses every player when the app goes to the background: start them afresh after that
+AppState.addEventListener('change', () => started.clear());
+
 const lastPlayed: Partial<Record<SoundName, number>> = {};
 
 export function playSound(name: SoundName) {
@@ -45,7 +50,12 @@ export function playSound(name: SoundName) {
   pool.next = (pool.next + 1) % pool.players.length;
   try {
     p.seekTo(0).catch(() => {});
+    // On Android play() makes the game wait for the UI thread, which is far too slow to do for
+    // every dot. A player that was started once keeps its "play" state after the sound ends,
+    // so from then on rewinding it (which doesn't wait) is enough to play it again.
+    if (Platform.OS === 'android' && started.has(p)) return;
     p.play();
+    started.add(p);
   } catch {}
 }
 

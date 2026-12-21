@@ -7,23 +7,42 @@
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
     "ios": {
+      "bundleIdentifier": "com.nonc639.glyphdash",
       "supportsTablet": true
     },
     "android": {
+      "package": "com.nonc639.glyphdash",
       "adaptiveIcon": {
         "backgroundColor": "#070b14",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "permissions": [
+        "android.permission.MODIFY_AUDIO_SETTINGS"
+      ]
     },
     "web": {
       "favicon": "./assets/favicon.png"
     },
     "backgroundColor": "#070b14",
     "plugins": [
-      "expo-audio"
-    ]
+      [
+        "expo-audio",
+        {
+          "microphonePermission": false,
+          "recordAudioAndroid": false,
+          "enableBackgroundPlayback": false
+        }
+      ],
+      "expo-asset"
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "8fa4b4a8-4c3a-4e0a-b9cf-d8fb0c6ba30d"
+      }
+    },
+    "owner": "nonc639"
   }
 }

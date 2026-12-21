@@ -215,9 +215,17 @@ function die(s: GameState) {
   s.events.push({ type: 'die', x: s.player.x, y: s.player.y });
 }
 
+const MAX_STEP = 0.02; // longest single simulation step, in seconds
+export const MAX_FRAME = 0.25; // longest pause the game catches up on (e.g. after switching apps)
+
+// Advance the game by dt seconds. A slow frame is split into several small steps, so the
+// game always runs at real speed: a low frame rate must never turn into slow motion.
 export function step(s: GameState, dt: number) {
-  if (s.status !== 'playing') return;
-  dt = Math.min(dt, 0.05);
+  const n = Math.ceil(Math.min(dt, MAX_FRAME) / MAX_STEP - 1e-9);
+  for (let i = 0; i < n && s.status === 'playing'; i++) stepOnce(s, Math.min(dt, MAX_FRAME) / n);
+}
+
+function stepOnce(s: GameState, dt: number) {
   s.time += dt;
 
   // --- player ---
