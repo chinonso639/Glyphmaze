@@ -49,6 +49,8 @@ export type GameState = {
   time: number;
   shieldUntil: number; // game time the Volt Berry's immortality runs out
   guideUntil: number; // game time the Path Beacon's trail fades
+  shieldTime: number; // how long a Volt Berry lasts (longer with shop upgrades)
+  guideTime: number; // how long a Path Beacon lasts
   status: 'playing' | 'dead' | 'won';
   trail: { x: number; y: number }[];
   pickupVersion: number; // bumps whenever a pickup is taken
@@ -166,7 +168,7 @@ export function parseLevel(def: LevelDef): GameState {
 
   return {
     cols, rows, tiles, pickups, player, enemies, cubes, leanLimit: def.lean ?? DEFAULT_LEAN, totalDots,
-    queued: null, dots: 0, stars: 0, coins: 0, time: 0, shieldUntil: 0, guideUntil: 0,
+    queued: null, dots: 0, stars: 0, coins: 0, time: 0, shieldUntil: 0, guideUntil: 0, shieldTime: SHIELD_TIME, guideTime: GUIDE_TIME,
     status: 'playing', trail: [], pickupVersion: 0, bump: -1, slideFrom: null, events: [],
   };
 }
@@ -207,8 +209,8 @@ function enterCell(s: GameState) {
     s.events.push({ type: pick, x, y });
     if (pick === 'dot') s.dots++;
     else if (pick === 'star') s.stars++;
-    else if (pick === 'fruit') s.shieldUntil = s.time + SHIELD_TIME;
-    else if (pick === 'beacon') s.guideUntil = s.time + GUIDE_TIME;
+    else if (pick === 'fruit') s.shieldUntil = s.time + s.shieldTime;
+    else if (pick === 'beacon') s.guideUntil = s.time + s.guideTime;
     else s.coins++;
   }
   const tile = s.tiles[y][x];

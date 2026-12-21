@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Platform, Pressable, Share, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Beacon, Berry, Star } from './Board';
-import { DIRS, Dir, GUIDE_TIME, GameState, isWall, MAX_FRAME, SERPENT_WAKE, SHIELD_TIME, guideLeft, guiding, moverPos, parseLevel, shieldLeft, shielded, step, swipe } from './engine';
+import { DIRS, Dir, GameState, isWall, MAX_FRAME, SERPENT_WAKE, guideLeft, guiding, moverPos, parseLevel, shieldLeft, shielded, step, swipe } from './engine';
 import { Stop, guideRoute } from './guide';
 import { World, WORLD_W, chunkOfRow, chunkTop, growWorld, newWorld } from './endless';
 import { BOLT_FADE, Bolt, FX_LIFE, Frame, Fx, surgeOf } from './frame';
@@ -35,6 +35,7 @@ type Props = {
   missions?: MissionState;
   settings?: { sound: boolean; music: boolean; haptics: boolean };
   onSetting?: (key: 'sound' | 'music' | 'haptics') => void;
+  durations?: { fruit: number; beacon: number }; // power-up seconds, with shop upgrades
 };
 
 // Where people can play: shown in the share message.
@@ -49,8 +50,8 @@ const TIPS = [
   { text: 'THE SURGE IS AWAKE!', sub: 'IT FOLLOWS YOUR TRAIL · DON\'T STOP' },
 ];
 const POWER_INFO = {
-  fruit: { title: 'VOLT BERRY', text: 'EAT IT TO BE IMMORTAL FOR 10 SECONDS', sub: 'SLIDE THROUGH SPIKES · SMASH DRONES & WISPS · THE SURGE CAN\'T BITE', color: FRUIT_COLOR },
-  beacon: { title: 'PATH BEACON', text: 'EAT IT TO SEE THE WAY UP FOR 12 SECONDS', sub: 'FOLLOW THE GLOWING ARROWS', color: BEACON_COLOR },
+  fruit: { title: 'VOLT BERRY', text: (sec: number) => `EAT IT TO BE IMMORTAL FOR ${sec} SECONDS`, sub: 'SLIDE THROUGH SPIKES · SMASH DRONES & WISPS · THE SURGE CAN\'T BITE', color: FRUIT_COLOR },
+  beacon: { title: 'PATH BEACON', text: (sec: number) => `EAT IT TO SEE THE WAY UP FOR ${sec} SECONDS`, sub: 'FOLLOW THE GLOWING ARROWS', color: BEACON_COLOR },
 };
 type Card = keyof typeof POWER_INFO;
 
@@ -113,8 +114,9 @@ type Runtime = {
   shownCards: string[];
 };
 
-function makeRuntime(def: (typeof LEVELS)[number], endlessSeed: number | null, bestScore = 0, skin: Skin = SKINS[0], tutorial = false): Runtime {
+function makeRuntime(def: (typeof LEVELS)[number], endlessSeed: number | null, bestScore = 0, skin: Skin = SKINS[0], tutorial = false, dur?: { fruit: number; beacon: number }): Runtime {
   const world = endlessSeed === null ? null : newWorld(endlessSeed);
+  if (world && dur) { world.s.shieldTime = dur.fruit; world.s.guideTime = dur.beacon; }
   if (world && tutorial) world.s.endless!.serpent.wake = 1e9; // the Surge waits until you've made your first move
   return {
     s: world ? world.s : parseLevel(def), reported: false, cam: { x: 0, y: 0, snap: true }, view: { w: 0, h: 0 }, size: 0,
@@ -168,7 +170,7 @@ export default function GameScreen(props: Props) {
   const live = useRef(props);
   useEffect(() => { live.current = props; });
   const tutorialFor = () => endless && !(live.current.seen ?? []).includes('tutorial');
-  const [initial] = useState(() => makeRuntime(def, endless ? newSeed() : null, bestScore, skin, endless && !(props.seen ?? []).includes('tutorial')));
+  const [initial] = useState(() => makeRuntime(def, endless ? newSeed() : null, bestScore, skin, endless && !(props.seen ?? []).includes('tutorial'), props.durations));
   const [copied, setCopied] = useState(false);
   const rt = useRef<Runtime>(initial);
   const board = useRef<BoardHandle>(null);
@@ -180,7 +182,7 @@ export default function GameScreen(props: Props) {
 
   const restart = useCallback(() => {
     const r = rt.current;
-    Object.assign(r, makeRuntime(def, endless ? newSeed() : null, bestScore, skin, tutorialFor()), { view: r.view, size: r.size });
+    Object.assign(r, makeRuntime(def, endless ? newSeed() : null, bestScore, skin, tutorialFor(), live.current.durations), { view: r.view, size: r.size });
     setCopied(false);
     if (endless) startMusic();
     setFrame(snapshot(r));
@@ -546,8 +548,8 @@ export default function GameScreen(props: Props) {
         }}
       >
         <GameBoard ref={board} frame={frame} size={size} pal={pal} />
-        {en && shielded(s) && <PowerBar label="IMMORTAL" left={shieldLeft(s)} total={SHIELD_TIME} color={FRUIT_COLOR} clock={frame.clock} row={0} />}
-        {en && guiding(s) && <PowerBar label="PATH" left={guideLeft(s)} total={GUIDE_TIME} color={BEACON_COLOR} clock={frame.clock} row={shielded(s) ? 1 : 0} />}
+        {en && shielded(s) && <PowerBar label="IMMORTAL" left={shieldLeft(s)} total={Math.max(s.shieldTime, shieldLeft(s))} color={FRUIT_COLOR} clock={frame.clock} row={0} />}
+        {en && guiding(s) && <PowerBar label="PATH" left={guideLeft(s)} total={s.guideTime} color={BEACON_COLOR} clock={frame.clock} row={shielded(s) ? 1 : 0} />}
         {tip && <Tip text={ui.tip!.i === 0 ? `SWIPE ${ui.tip!.dir} TO SLIDE` : tip.text} sub={tip.sub} way={ui.tip!.i === 0 ? ui.tip!.dir : null} clock={frame.clock} accent={pal.edge} />}
         {card && (
           <View style={styles.cardWrap} pointerEvents="none">
@@ -557,7 +559,7 @@ export default function GameScreen(props: Props) {
                 {ui.card === 'fruit' ? <Berry cx={45} cy={45} size={110} /> : <Beacon cx={45} cy={45} size={110} />}
               </View>
               <Text style={[styles.cardTitle, { color: card.color, textShadowColor: card.color }]}>{card.title}</Text>
-              <Text style={[styles.sub, { textAlign: 'center', marginTop: 6 }]}>{card.text}</Text>
+              <Text style={[styles.sub, { textAlign: 'center', marginTop: 6 }]}>{card.text(ui.card === 'fruit' ? s.shieldTime : s.guideTime)}</Text>
               <Text style={[styles.sub, { textAlign: 'center', color: C.dim, fontSize: 11 }]}>{card.sub}</Text>
               <Text style={[styles.sub, { marginTop: 14, opacity: 0.85 }]}>TAP TO GO</Text>
             </View>

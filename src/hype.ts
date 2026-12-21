@@ -83,7 +83,7 @@ export function updateScore(sc: Score, s: GameState, events: GameEvent[], clock:
     } else if (ev.type === 'fruit') {
       sc.score += FRUIT_POINTS; sc.pop = clock; sc.fruits++;
       sc.popups.push({ text: `+${FRUIT_POINTS}`, x: ev.x, y: ev.y, t0: clock, color: FRUIT_COLOR, big: true });
-      sc.queue.unshift({ text: FRUIT_WORDS[(sc.fruits - 1) % FRUIT_WORDS.length], sub: '10 SECONDS OF POWER', level: 2 });
+      sc.queue.unshift({ text: FRUIT_WORDS[(sc.fruits - 1) % FRUIT_WORDS.length], sub: `${s.shieldTime} SECONDS OF POWER`, level: 2 });
       cues.push({ sound: 'power', flash: 0.4, shake: 8, level: 2 });
     } else if (ev.type === 'beacon') {
       sc.score += BEACON_POINTS; sc.pop = clock; sc.beacons++;

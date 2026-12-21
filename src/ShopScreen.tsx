@@ -4,11 +4,14 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Progress } from './storage';
 import { SKINS, Skin, skinLook } from './skins';
+import { Beacon, Berry } from './Board';
+import { BEACON_COLOR, FRUIT_COLOR } from './hype';
+import { UPGRADES, UpgradeId, durationAt, levelOf, maxLevel, nextCost } from './upgrades';
 import { C } from './theme';
 
-type Props = { progress: Progress; onBuy: (s: Skin) => void; onEquip: (s: Skin) => void; onBack: () => void };
+type Props = { progress: Progress; onBuy: (s: Skin) => void; onEquip: (s: Skin) => void; onUpgrade: (id: UpgradeId) => void; onBack: () => void };
 
-export default function ShopScreen({ progress, onBuy, onEquip, onBack }: Props) {
+export default function ShopScreen({ progress, onBuy, onEquip, onUpgrade, onBack }: Props) {
   const insets = useSafeAreaInsets();
   const [clock, setClock] = useState(0);
   useEffect(() => {
@@ -29,6 +32,38 @@ export default function ShopScreen({ progress, onBuy, onEquip, onBack }: Props) 
         </View>
       </View>
       <ScrollView contentContainerStyle={[styles.grid, { paddingBottom: insets.bottom + 30 }]}>
+        <Text style={styles.section}>POWER-UP UPGRADES</Text>
+        {(Object.keys(UPGRADES) as UpgradeId[]).map((id) => {
+          const u = UPGRADES[id], lv = levelOf(progress.upgrades, id), cost = nextCost(progress.upgrades, id), can = cost !== null && progress.coins >= cost;
+          const color = id === 'fruit' ? FRUIT_COLOR : BEACON_COLOR;
+          return (
+            <View key={id} style={[styles.upgrade, { borderColor: color + '88' }]}>
+              <View style={{ width: 48, height: 48 }}>{id === 'fruit' ? <Berry cx={24} cy={24} size={56} /> : <Beacon cx={24} cy={24} size={56} />}</View>
+              <View style={{ flex: 1, gap: 4 }}>
+                <Text style={[styles.name, { color }]}>{u.name}</Text>
+                <Text style={styles.upSub}>
+                  {u.what} {durationAt(id, lv)}s{cost !== null ? `  →  ${durationAt(id, lv + 1)}s` : '  ·  MAX'}
+                </Text>
+                <View style={{ flexDirection: 'row', gap: 4 }}>
+                  {Array.from({ length: maxLevel(id) }, (_, i) => (
+                    <View key={i} style={[styles.pip, i < lv && { backgroundColor: color, borderColor: color, boxShadow: `0 0 6px ${color}` }]} />
+                  ))}
+                </View>
+              </View>
+              {cost === null ? (
+                <Text style={[styles.state, { color }]}>MAXED</Text>
+              ) : (
+                <Pressable disabled={!can} onPress={() => onUpgrade(id)} style={[styles.btn, { minWidth: 82, borderColor: can ? C.coin : '#3a3020', backgroundColor: can ? C.coin : 'transparent' }]}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                    <View style={[styles.coin, { width: 11, height: 11, borderWidth: 1.5 }]} />
+                    <Text style={[styles.btnText, { color: can ? C.bg : '#6b5a3a' }]}>{cost}</Text>
+                  </View>
+                </Pressable>
+              )}
+            </View>
+          );
+        })}
+        <Text style={styles.section}>SKINS</Text>
         {SKINS.map((sk, i) => {
           const have = owned.has(sk.id), on = equipped === sk.id, can = progress.coins >= sk.price;
           const look = skinLook(sk, clock + i);
@@ -76,5 +111,9 @@ const styles = StyleSheet.create({
   state: { fontWeight: '900', letterSpacing: 2, fontSize: 12, paddingVertical: 7 },
   btn: { borderWidth: 2, paddingHorizontal: 16, paddingVertical: 6, minWidth: 96, alignItems: 'center' },
   btnText: { fontWeight: '900', letterSpacing: 2, fontSize: 13 },
+  section: { width: '100%', textAlign: 'center', color: C.dim, fontSize: 12, fontWeight: '900', letterSpacing: 4, marginTop: 8 },
+  upgrade: { width: 314, flexDirection: 'row', alignItems: 'center', gap: 12, borderWidth: 2, backgroundColor: C.panel, padding: 12 },
+  upSub: { color: C.text, fontSize: 11, fontWeight: '800', letterSpacing: 1.5 },
+  pip: { width: 22, height: 7, borderWidth: 1.5, borderColor: '#2a3a4a' },
   hint: { color: C.dim, fontSize: 10, fontWeight: '800', letterSpacing: 2, textAlign: 'center', marginTop: 16, maxWidth: 320 },
 });

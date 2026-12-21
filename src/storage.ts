@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { MissionState } from './missions';
+import type { Upgrades } from './upgrades';
 
 export type Progress = {
   unlocked: number; best: Record<number, number>; coins: number; muted?: boolean; bestHeight?: number; bestScore?: number;
@@ -10,6 +11,7 @@ export type Progress = {
   owned?: string[]; // skins bought
   missions?: MissionState; // today's daily missions
   runs?: number;
+  upgrades?: Upgrades; // power-up levels bought
 };
 const KEY = 'glyph-dash-progress-v1';
 export const EMPTY: Progress = { unlocked: 0, best: {}, coins: 0 };

@@ -13,6 +13,7 @@ import { Mission, RunStats, missionsFor, recordRun } from './src/missions';
 import { setMusicOn } from './src/music';
 import { Skin, runEarnings, skinById } from './src/skins';
 import { EMPTY, Progress, loadProgress, saveProgress } from './src/storage';
+import { UpgradeId, durations, levelOf, nextCost } from './src/upgrades';
 import { setMuted } from './src/sound';
 import { C } from './src/theme';
 
@@ -70,6 +71,11 @@ export default function App() {
     const v = p.haptics === false; setHaptics(v); return { ...p, haptics: v };
   }), [update]);
   const onBuy = useCallback((s: Skin) => update((p) => (p.coins < s.price || p.owned?.includes(s.id) ? p : { ...p, coins: p.coins - s.price, owned: [...(p.owned ?? []), s.id], skin: s.id })), [update]);
+  const onUpgrade = useCallback((id: UpgradeId) => update((p) => {
+    const cost = nextCost(p.upgrades, id);
+    if (cost === null || p.coins < cost) return p;
+    return { ...p, coins: p.coins - cost, upgrades: { ...p.upgrades, [id]: levelOf(p.upgrades, id) + 1 } };
+  }), [update]);
   const onEquip = useCallback((s: Skin) => update((p) => ({ ...p, skin: s.id })), [update]);
   const onClaim = useCallback((m: Mission) => update((p) => {
     const ms = missionsFor(p.missions);
@@ -92,13 +98,13 @@ export default function App() {
             onReset={() => update((p) => ({ ...p, bestHeight: 0, bestScore: 0 }))}
           />
         ) : screen === 'shop' ? (
-          <ShopScreen progress={progress} onBuy={onBuy} onEquip={onEquip} onBack={() => setScreen(null)} />
+          <ShopScreen progress={progress} onBuy={onBuy} onEquip={onEquip} onUpgrade={onUpgrade} onBack={() => setScreen(null)} />
         ) : screen === 'endless' ? (
           <GameScreen
             key="endless" index={0} endless bestHeight={progress.bestHeight ?? 0} bestScore={progress.bestScore ?? 0}
             onExit={() => setScreen(null)} onWin={onWin} onNext={() => {}} onEndlessOver={onEndlessOver}
             skin={skinById(progress.skin)} seen={progress.seen ?? []} onSeen={onSeen} wallet={progress.coins} onSpend={onSpend}
-            missions={progress.missions} settings={settings} onSetting={onSetting}
+            missions={progress.missions} settings={settings} onSetting={onSetting} durations={durations(progress.upgrades)}
           />
         ) : (
           <GameScreen
