@@ -1,8 +1,10 @@
+import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import React, { useCallback, useEffect, useState } from 'react';
 import { View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import GameScreen from './src/GameScreen';
+import Intro from './src/Intro';
 import MenuScreen from './src/MenuScreen';
 import ShopScreen from './src/ShopScreen';
 import { setHaptics } from './src/haptics';
@@ -16,9 +18,15 @@ import { C } from './src/theme';
 
 type Screen = number | 'endless' | 'shop' | null;
 
+// keep the launch screen up until the saved game has loaded, then hand over to the animated intro
+SplashScreen.preventAutoHideAsync().catch(() => {});
+SplashScreen.setOptions({ duration: 200, fade: true });
+
 export default function App() {
   const [progress, setProgress] = useState<Progress>(EMPTY);
   const [screen, setScreen] = useState<Screen>(null);
+  const [loaded, setLoaded] = useState(false);
+  const [intro, setIntro] = useState(true);
 
   useEffect(() => {
     loadProgress().then((p) => {
@@ -26,6 +34,8 @@ export default function App() {
       setMusicOn(p.music !== false);
       setHaptics(p.haptics !== false);
       setProgress(p);
+      setLoaded(true);
+      SplashScreen.hideAsync().catch(() => {});
     });
   }, []);
 
@@ -73,7 +83,9 @@ export default function App() {
     <SafeAreaProvider>
       <View style={{ flex: 1, backgroundColor: C.bg }}>
         <StatusBar style="light" />
-        {screen === null ? (
+        {!loaded ? null : intro ? (
+          <Intro onDone={() => setIntro(false)} />
+        ) : screen === null ? (
           <MenuScreen
             progress={progress} settings={settings} onSetting={onSetting}
             onPlay={setScreen} onEndless={() => setScreen('endless')} onShop={() => setScreen('shop')} onClaim={onClaim}
