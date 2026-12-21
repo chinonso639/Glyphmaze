@@ -7,7 +7,7 @@ import { parseLevel, isWall, DIRS } from './engine';
 export function analyse(map: string[]) {
   const s = parseLevel({ name: '', map });
   const key = (x: number, y: number) => `${x},${y}`;
-  type Slide = { from: string; to: string; cells: string[] };
+  type Slide = { from: string; to: string; cells: string[]; dx: number; dy: number };
   const slides: Slide[] = [];
   const start = key(s.player.x, s.player.y);
   const seen = new Set([start]);
@@ -25,7 +25,7 @@ export function analyse(map: string[]) {
         if (t === 'exit') { end = 'EXIT'; break; }
       }
       if (!end) end = key(x, y);
-      slides.push({ from: key(x0, y0), to: end, cells });
+      slides.push({ from: key(x0, y0), to: end, cells, dx: d.dx, dy: d.dy });
       if (end !== 'DEAD' && end !== 'EXIT' && !seen.has(end)) { seen.add(end); q.push([x, y]); }
     }
   }
@@ -92,5 +92,13 @@ export function analyse(map: string[]) {
       sl.cells.some((c) => patrol.has(c) || s.tiles[+c.split(',')[1]][+c.split(',')[0]] === 'pulse'));
     if (timed) cubeTiming.push(k);
   }
-  return { badDots, badPickups, traps, blockers, squeezes, cubeTiming, winnable: good.has(start) };
+  // Dead-end pockets (endless mode): a spot whose only way on is straight back the way you
+  // came. With the serpent following your path, going back means sliding into it.
+  const deadEnds = new Set<string>();
+  for (const sl of slides) {
+    if (!good.has(sl.from) || !good.has(sl.to) || sl.to === 'EXIT' || sl.to === start) continue;
+    const onward = slides.some((o) => o.from === sl.to && good.has(o.to) && !(o.dx === -sl.dx && o.dy === -sl.dy));
+    if (!onward) deadEnds.add(sl.to);
+  }
+  return { badDots, badPickups, traps, blockers, squeezes, cubeTiming, deadEnds: [...deadEnds], winnable: good.has(start) };
 }

@@ -144,12 +144,24 @@ export function makeChunk(sp: Spec, sx: number, R: () => number): string[] | nul
   let map = g.map((r) => r.join(''));
 
   let a = analyse(map);
+  // Fill in dead-end pockets (spots whose only way on is back the way you came: with the
+  // serpent behind you that is a death trap). Walling up the pocket's last cell makes slides
+  // stop one cell sooner, so repeat until the whole stub is filled back to its junction.
+  for (let pass = 0; pass < 40 && a.deadEnds.length; pass++) {
+    for (const k of a.deadEnds) {
+      const [x, y] = k.split(',').map(Number);
+      if (!'. c'.includes(map[y][x])) return null;
+      map[y] = map[y].slice(0, x) + '#' + map[y].slice(x + 1);
+    }
+    a = analyse(map);
+  }
+  if (a.deadEnds.length) return null;
   if (a.badDots.length) {
     const bad = new Set(a.badDots);
     map = map.map((r, y) => r.split('').map((c, x) => (bad.has(K(x, y)) ? ' ' : c)).join(''));
     a = analyse(map);
   }
-  if (!a.winnable || a.traps.length || a.blockers.length || a.squeezes.length || a.cubeTiming.length || a.badDots.length) return null;
+  if (!a.winnable || a.traps.length || a.blockers.length || a.squeezes.length || a.cubeTiming.length || a.deadEnds.length || a.badDots.length) return null;
 
   // a coin now and then, on a dot you have to go out of your way for
   if (R() < 0.6) {
