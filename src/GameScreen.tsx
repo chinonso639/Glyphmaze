@@ -2,11 +2,11 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Star } from './Board';
-import { DIRS, Dir, GameState, MAX_FRAME, moverPos, parseLevel, step, swipe } from './engine';
+import { DIRS, Dir, GameState, MAX_FRAME, SHIELD_TIME, moverPos, parseLevel, shieldLeft, shielded, step, swipe } from './engine';
 import { World, WORLD_W, chunkOfRow, growWorld, newWorld } from './endless';
 import { BOLT_FADE, Bolt, FX_LIFE, Frame, Fx, surgeOf } from './frame';
 import GameBoard, { BoardHandle, DRAWS_DIRECTLY } from './GameBoard';
-import { Score, fmt, newScore, updateScore } from './hype';
+import { FRUIT_COLOR, Score, fmt, newScore, updateScore } from './hype';
 import { ComboBadge, FinalScore, ScoreCounter } from './HypeFx';
 import { LEVELS } from './levels';
 import { playSound } from './sound';
@@ -169,10 +169,11 @@ export default function GameScreen({ index, endless = false, bestHeight = 0, bes
       if (r.score) {
         for (const cue of updateScore(r.score, s, s.events, now, dt, pal.edge)) {
           playSound(cue.sound);
-          r.flash = { t0: now, color: cue.level === 3 ? C.star : pal.edge, a: cue.flash };
+          const col = cue.sound === 'power' ? FRUIT_COLOR : cue.level === 3 ? C.star : pal.edge;
+          r.flash = { t0: now, color: col, a: cue.flash };
           r.shake = { t0: now, amp: cue.shake };
           if (cue.level >= 2) {
-            spawn('burst', s.player.x, s.player.y, cue.level === 3 ? C.star : pal.edge, true);
+            spawn('burst', s.player.x, s.player.y, col, true);
             spawn('sparks', s.player.x, s.player.y, cue.level === 3 ? C.star : '#ffffff', true);
           }
         }
@@ -197,6 +198,18 @@ export default function GameScreen({ index, endless = false, bestHeight = 0, bes
           case 'cube': playSound('cube'); spawn('sparks', e.x, e.y, C.spike); r.shake = { t0: now, amp: 5 }; break;
           case 'star': playSound('star'); spawn('sparks', e.x, e.y, C.star); spawn('burst', e.x, e.y, C.star); break;
           case 'coin': playSound('coin'); spawn('sparks', e.x, e.y, C.coin); break;
+          case 'fruit': spawn('sparks', e.x, e.y, FRUIT_COLOR, true); break; // sound and flash come from the score cue
+          case 'smash':
+            playSound('smash');
+            spawn('burst', e.x, e.y, FRUIT_COLOR, true);
+            spawn('sparks', e.x, e.y, '#ffffff', true);
+            r.shake = { t0: now, amp: 7 };
+            break;
+          case 'unshield':
+            playSound('unshield');
+            spawn('burst', e.x, e.y, FRUIT_COLOR);
+            r.banner = { text: 'POWER OUT', t0: now };
+            break;
           case 'die':
             playSound('die');
             spawn('burst', e.x, e.y, '#ffffff', true);
@@ -333,6 +346,7 @@ export default function GameScreen({ index, endless = false, bestHeight = 0, bes
         }}
       >
         <GameBoard ref={board} frame={frame} size={size} pal={pal} />
+        {en && shielded(s) && <ShieldBar left={shieldLeft(s)} clock={frame.clock} />}
       </View>
 
       {en ? (
@@ -391,6 +405,20 @@ export default function GameScreen({ index, endless = false, bestHeight = 0, bes
   );
 }
 
+// immortality countdown, just above the danger bar; blinks in the last two seconds
+function ShieldBar({ left, clock }: { left: number; clock: number }) {
+  const ending = left < 2;
+  const blink = ending && Math.floor(clock * 8) % 2 === 0;
+  return (
+    <View style={styles.shieldRow} pointerEvents="none">
+      <Text style={[styles.shieldText, { opacity: blink ? 0.35 : 1, textShadowColor: FRUIT_COLOR }]}>IMMORTAL {left.toFixed(1)}</Text>
+      <View style={[styles.progressBar, { flex: 1, marginHorizontal: 0, marginBottom: 0 }]}>
+        <View style={[styles.progressFill, { backgroundColor: blink ? '#ffffff' : FRUIT_COLOR, width: `${(left / SHIELD_TIME) * 100}%`, boxShadow: `0 0 10px ${FRUIT_COLOR}` }]} />
+      </View>
+    </View>
+  );
+}
+
 function Overlay({ children, color }: { children: React.ReactNode; color: string }) {
   return (
     <View style={styles.overlay}>
@@ -424,6 +452,8 @@ const styles = StyleSheet.create({
   boardWrap: { flex: 1, overflow: 'hidden' },
   progressBar: { height: 8, marginHorizontal: 24, marginBottom: 12, backgroundColor: '#16263a', overflow: 'hidden', alignSelf: 'stretch' },
   progressFill: { height: '100%', backgroundColor: C.dot },
+  shieldRow: { position: 'absolute', left: 24, right: 24, bottom: 10, flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: 'rgba(0,0,0,0.6)', paddingHorizontal: 10, paddingVertical: 6 },
+  shieldText: { color: '#ffffff', fontSize: 13, fontWeight: '900', letterSpacing: 2, textShadowRadius: 10, minWidth: 118 },
   overlay: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.75)', alignItems: 'center', justifyContent: 'center' },
   card: { backgroundColor: C.panel, borderWidth: 3, borderColor: C.wallEdge, padding: 24, alignItems: 'center', minWidth: 280 },
   title: { fontSize: 40, fontWeight: '900', letterSpacing: 4 },

@@ -17,6 +17,9 @@ export const C = {
   panel: '#05080d',
 };
 
+// colours the immortality force field cycles through
+export const AURA = ['#c46bff', '#ffffff', '#38e8ff', '#7cffb2', '#ffd23f', '#ff6bd6'];
+
 export type Palette = { name: string; edge: string; fill: string; rock: string; dot: string; enemy: string };
 
 // mix a hex colour toward black: amount 0 = black, 1 = the colour

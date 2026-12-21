@@ -1,8 +1,9 @@
 import React, { memo } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
-import { GameState, Tile, Pickup, moverPos, pulseLit, PULSE_PERIOD, Cube, cubeFiring, CUBE_FIRE, Endless, pathPos, SERPENT_LEN, SERPENT_BITE, wispAlpha } from './engine';
+import { GameState, Tile, Pickup, moverPos, pulseLit, PULSE_PERIOD, Cube, cubeFiring, CUBE_FIRE, Endless, pathPos, SERPENT_LEN, SERPENT_BITE, wispAlpha, shielded, shieldLeft } from './engine';
+import { FRUIT_COLOR } from './hype';
 import { BOLT_FADE, Bolt, FX_LIFE, Fx, hash } from './frame';
-import { C, Palette } from './theme';
+import { AURA, C, Palette } from './theme';
 
 // rows: only draw this band of rows (the endless maze is far too tall to draw whole).
 // rock: give solid rock a faint fill instead of pure black.
@@ -200,6 +201,8 @@ const Pickups = memo(function Pickups({ pickups, size, pal, y0, y1 }: { pickups:
         out.push(
           <View key={`${x},${y}`} style={{ position: 'absolute', left: cx - d / 2, top: cy - d / 2, width: d, height: d, borderRadius: d / 2, backgroundColor: C.coin, borderWidth: 2, borderColor: '#fff3c4', boxShadow: `0 0 ${d * 0.6}px ${C.coin}` }} />,
         );
+      } else if (p === 'fruit') {
+        out.push(<Berry key={`${x},${y}`} cx={cx} cy={cy} size={size} />);
       } else {
         out.push(<Star key={`${x},${y}`} cx={cx} cy={cy} size={size * 0.7} glow />);
       }
@@ -207,6 +210,18 @@ const Pickups = memo(function Pickups({ pickups, size, pal, y0, y1 }: { pickups:
   );
   return <>{out}</>;
 });
+
+// the Volt Berry: a glowing violet berry with a leaf and a lightning-white shine
+export function Berry({ cx, cy, size }: { cx: number; cy: number; size: number }) {
+  const d = size * 0.72, leaf = size * 0.26, hl = d * 0.26;
+  return (
+    <View style={{ position: 'absolute', left: cx - d / 2, top: cy - d / 2 + size * 0.05, width: d, height: d }}>
+      <View style={{ position: 'absolute', width: d, height: d, borderRadius: d, backgroundColor: FRUIT_COLOR, borderWidth: Math.max(1.5, size * 0.05), borderColor: '#f3d6ff', boxShadow: `0 0 ${size * 0.7}px ${FRUIT_COLOR}` }} />
+      <View style={{ position: 'absolute', left: d * 0.2, top: d * 0.18, width: hl, height: hl, borderRadius: hl, backgroundColor: '#ffffff' }} />
+      <View style={{ position: 'absolute', left: d / 2 - leaf * 0.1, top: -leaf * 0.75, width: leaf, height: leaf * 0.55, borderTopLeftRadius: leaf, borderBottomRightRadius: leaf, backgroundColor: C.exit, boxShadow: `0 0 ${leaf}px ${C.exit}` }} />
+    </View>
+  );
+}
 
 export function Star({ cx, cy, size, color = C.star, glow }: { cx: number; cy: number; size: number; color?: string; glow?: boolean }) {
   // a chunky 4-point sparkle built from overlapping squares
@@ -361,6 +376,20 @@ export default function Board({ s, size, pal, clock, fx, bolt, seed, rows, rock,
   const eye = d * 0.16;
   const charged = (dir && Math.floor(clock * 30) % 2 === 0) || s.status === 'dead';
   const pcx = pp.x * size + half, pcy = pp.y * size + half;
+  if (shielded(s)) {
+    // immortal: a rainbow force field, blinking as it runs out
+    const left = shieldLeft(s);
+    const on = left > 2 || Math.floor(clock * 8) % 2 === 0;
+    if (on) {
+      const col = AURA[Math.floor(clock * 12) % AURA.length];
+      const r = size * (0.78 + 0.06 * Math.sin(clock * 18));
+      dyn.push(<View key="aura" style={{ position: 'absolute', left: pcx - r, top: pcy - r, width: r * 2, height: r * 2, borderRadius: r, borderWidth: Math.max(2, size * 0.09), borderColor: col, backgroundColor: 'rgba(196,107,255,0.18)', boxShadow: `0 0 ${size * 0.8}px ${col}` }} />);
+      if (rand() < 0.6) {
+        const a = rand() * Math.PI * 2;
+        dyn.push(...lightning(rand, pcx + Math.cos(a) * r, pcy + Math.sin(a) * r, pcx + Math.cos(a) * r * 1.6, pcy + Math.sin(a) * r * 1.6, size, size * 0.12, 'au', 1.5, '#ffffff', col));
+      }
+    }
+  }
   dyn.push(
     <View
       key="player"

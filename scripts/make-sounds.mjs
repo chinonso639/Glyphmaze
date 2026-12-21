@@ -65,4 +65,17 @@ wav('cube', 0.35, (t, k, osc) => {
   const ring = 0.35 * sq(osc(2350, 0)) + 0.25 * sq(osc(3170, 1)) + 0.2 * saw(osc(180 * (1 - k * 0.5), 2));
   return (ring + 0.35 * rnd() * (k < 0.12 ? 1 : 0.15)) * Math.pow(1 - k, 2) * 0.55;
 });
+// power: eating a Volt Berry, a fat wobbling sweep up that ends in a buzzing chord
+wav('power', 0.9, (t, k, osc) => {
+  const f = 200 * Math.pow(6, Math.min(1, k * 1.6)) * (1 + 0.06 * Math.sin(t * 50));
+  const chord = k > 0.55 ? 0.3 * sq(osc(1047, 1)) + 0.2 * sq(osc(1568, 2)) : 0;
+  return crush(0.4 * saw(osc(f)) + chord + 0.12 * crackle(0.15), 8) * Math.min(1, (1 - k) * 2.5) * 0.5;
+});
+// smash: crunchy pop when you plough through a drone or wisp
+wav('smash', 0.25, (t, k, osc) => {
+  const env = Math.pow(1 - k, 2.2);
+  return crush(0.5 * sq(osc(600 * Math.pow(0.15, k))) + 0.5 * rnd(), 5) * env * 0.6;
+});
+// unshield: the power running out, a short falling wobble
+wav('unshield', 0.4, (t, k, osc) => saw(osc(900 * Math.pow(0.25, k) * (1 + 0.1 * Math.sin(t * 70)))) * (1 - k) * 0.35);
 console.log('sounds written');

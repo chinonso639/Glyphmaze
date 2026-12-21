@@ -104,6 +104,15 @@ for (let seed = 1; seed <= 6; seed++) {
   e.wisps.push({ x: p.x + (p.x > 7 ? -3 : 3), y: p.y - 4, born: s.time - 2, seed: 1 });
   save('closeup', createRenderer(Skia, typeface)(frameOf(s, size, 9, 5), { w: W, h: H, size, pal: paletteFor(4), rock: true }));
 }
+// close-up: immortal, with a Volt Berry nearby
+{
+  const w = newWorld(4), s = w.s;
+  for (let t = 0, rest = 0; t < 6; t += DT) { step(s, DT); growWorld(w); s.events.length = 0; if (!s.player.dir && (rest += DT) > 0.25) { const d = plan(s); if (d) swipe(s, d); rest = 0; } }
+  s.shieldUntil = s.time + 5;
+  let placed = false;
+  for (let y = s.player.y - 3; y <= s.player.y + 1 && !placed; y++) for (let x = 0; x < s.cols && !placed; x++) if (s.tiles[y][x] === 'floor' && !(x === s.player.x && y === s.player.y)) { s.pickups[y][x] = 'fruit'; placed = true; }
+  save('immortal', createRenderer(Skia, typeface)(frameOf(s, size, 6, 7), { w: W, h: H, size, pal: paletteFor(2), rock: true }));
+}
 // every normal stage too, so they still work when they come back
 for (let i = 0; i < LEVELS.length; i++) {
   const s = parseLevel(LEVELS[i]), sz = Math.floor(W / 9), pic = createRenderer(Skia, typeface)(frameOf(s, sz, 1, 1), { w: W, h: H, size: sz, pal: paletteFor(i), rock: false });

@@ -5,10 +5,10 @@
 // A web boxShadow of blur B is a blur of sigma B / 2 here.
 // Skia is passed in, so scripts/render-check.ts can run this same code on a computer.
 import type { Skia as SkiaInstance, SkCanvas, SkColor, SkFont, SkPaint, SkPath, SkPicture, SkTypeface } from '@shopify/react-native-skia';
-import { CUBE_FIRE, type Cube, type Endless, type GameState, PULSE_PERIOD, SERPENT_BITE, SERPENT_LEN, cubeFiring, moverPos, pathPos, pulseLit, wispAlpha } from './engine';
+import { CUBE_FIRE, type Cube, type Endless, type GameState, PULSE_PERIOD, SERPENT_BITE, SERPENT_LEN, cubeFiring, moverPos, pathPos, pulseLit, shieldLeft, shielded, wispAlpha } from './engine';
 import { BOLT_FADE, FX_LIFE, type Frame, hash, surgeOf } from './frame';
-import { HYPE_LIFE } from './hype';
-import { C, PALETTES, type Palette } from './theme';
+import { FRUIT_COLOR, HYPE_LIFE } from './hype';
+import { AURA, C, PALETTES, type Palette } from './theme';
 
 type SkiaApi = typeof SkiaInstance;
 const BAND_ROWS = 6;
@@ -127,6 +127,20 @@ export function createRenderer(Skia: SkiaApi, typeface: SkTypeface | null) {
     c.drawPath(spikePath, fill(col, a));
     c.restore();
   };
+  // the Volt Berry (Board.tsx draws the same)
+  const berry = (c: SkCanvas, cx: number, cy: number, size: number) => {
+    const d = size * 0.72, r = d / 2, y = cy + size * 0.06, leaf = size * 0.26;
+    circle(c, cx, y, r, blur(FRUIT_COLOR, size * 0.35));
+    circle(c, cx, y, r, fill('#f3d6ff'));
+    circle(c, cx, y, r - Math.max(1.5, size * 0.05), fill(FRUIT_COLOR));
+    circle(c, cx - d * 0.17, y - d * 0.19, d * 0.13, fill('#ffffff'));
+    c.save();
+    c.translate(cx + leaf * 0.45, y - r - leaf * 0.45);
+    c.rotate(-20, 0, 0);
+    c.drawOval(Skia.XYWHRect(-leaf / 2, -leaf * 0.28, leaf, leaf * 0.56), blur(C.exit, leaf * 0.4));
+    c.drawOval(Skia.XYWHRect(-leaf / 2, -leaf * 0.28, leaf, leaf * 0.56), fill(C.exit));
+    c.restore();
+  };
   const star = (c: SkCanvas, cx: number, cy: number, size: number) => {
     const d = size * 0.62;
     c.save();
@@ -228,6 +242,7 @@ export function createRenderer(Skia: SkiaApi, typeface: SkTypeface | null) {
           circle(c, cx, cy, r, fill('#fff3c4'));
           circle(c, cx, cy, r - 2, fill(C.coin));
         } else if (p === 'star') star(c, cx, cy, size * 0.7);
+        else if (p === 'fruit') berry(c, cx, cy, size);
       }
     }
   });
@@ -443,6 +458,17 @@ export function createRenderer(Skia: SkiaApi, typeface: SkTypeface | null) {
     const pcx = pp.x * size + half, pcy = pp.y * size + half;
     const hit = !dir && s.time - s.bump < 0.12;
     const charged = (dir && Math.floor(clock * 30) % 2 === 0) || s.status === 'dead';
+    if (shielded(s) && (shieldLeft(s) > 2 || Math.floor(clock * 8) % 2 === 0)) {
+      // immortal: a rainbow force field, blinking as it runs out
+      const col = AURA[Math.floor(clock * 12) % AURA.length], r = size * (0.78 + 0.06 * Math.sin(clock * 18)), w = Math.max(2, size * 0.09);
+      circle(c, pcx, pcy, r, fill(FRUIT_COLOR, 0.18));
+      outerGlow(c, pcx, pcy, r, blur(col, size * 0.4));
+      c.drawCircle(pcx, pcy, r - w / 2, stroke(col, w));
+      if (rand() < 0.6) {
+        const a = rand() * Math.PI * 2;
+        lightning(c, rand, pcx + Math.cos(a) * r, pcy + Math.sin(a) * r, pcx + Math.cos(a) * r * 1.6, pcy + Math.sin(a) * r * 1.6, size, size * 0.12, 1.5, col);
+      }
+    }
     c.save();
     c.translate(pcx, pcy);
     c.scale(dir ? (dir.dx ? 1.3 : 0.75) : hit ? 1.18 : 1, dir ? (dir.dx ? 0.75 : 1.3) : hit ? 1.18 : 1);

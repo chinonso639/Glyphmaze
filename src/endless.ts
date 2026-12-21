@@ -12,6 +12,7 @@ import { DIRS, type GameState, SERPENT_START, SERPENT_WAKE, type Tile, type Pick
 
 export { WORLD_W };
 export const MAX_CHUNKS = 120;
+export const FRUIT_CHANCE = 0.4; // share of chunks (after the first) with a Volt Berry
 export const WORLD_ROWS = CHUNK_H + (MAX_CHUNKS - 1) * (CHUNK_H - 1);
 
 function mulberry(seed: number) {
@@ -94,6 +95,17 @@ function addChunk(w: World) {
       }
       s.tiles[y][x] = tile;
       s.pickups[y][x] = pick;
+    }
+  }
+  // a Volt Berry in some chunks, on one of the dots (dots are only ever where you can get to)
+  const R = mulberry(w.seed * 31 + k * 977);
+  if (k >= 1 && R() < FRUIT_CHANCE) {
+    const spots: [number, number][] = [];
+    for (let y = top; y < top + CHUNK_H - 1; y++) for (let x = 0; x < WORLD_W; x++) if (s.pickups[y][x] === 'dot') spots.push([x, y]);
+    if (spots.length) {
+      const [x, y] = spots[Math.floor(R() * spots.length)];
+      s.pickups[y][x] = 'fruit';
+      s.totalDots--;
     }
   }
   w.chunks++;

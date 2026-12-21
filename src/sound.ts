@@ -10,6 +10,9 @@ const SOURCES = {
   die: require('../assets/sounds/die.wav'),
   win: require('../assets/sounds/win.wav'),
   cube: require('../assets/sounds/cube.wav'),
+  power: require('../assets/sounds/power.wav'),
+  smash: require('../assets/sounds/smash.wav'),
+  unshield: require('../assets/sounds/unshield.wav'),
 };
 export type SoundName = keyof typeof SOURCES;
 

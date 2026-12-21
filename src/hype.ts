@@ -6,6 +6,8 @@ import type { GameEvent, GameState } from './engine';
 export const ROW_POINTS = 10; // per new row of height, times the combo
 export const DOT_POINTS = 2;
 export const COIN_POINTS = 100;
+export const FRUIT_POINTS = 250;
+export const SMASH_POINTS = 50;
 export const COMBO_WINDOW = 1.8; // seconds to land another climbing slide and keep the chain going
 export const CHAIN_PER_STEP = 3; // climbing slides in a row per +1 multiplier
 export const MAX_COMBO = 10;
@@ -25,6 +27,7 @@ export type Score = {
   best: number; // high score at the start of the run
   beaten: boolean;
   pop: number; // clock time the score last jumped
+  fruits: number; // Volt Berries eaten this run
   popups: Popup[];
   hype: Hype | null;
   queue: Omit<Hype, 't0'>[];
@@ -34,19 +37,21 @@ const MILESTONES = [500, 1000, 2500, 5000, 7500, 10000, 15000, 20000, 30000, 400
 export const milestoneAt = (i: number) => (i < MILESTONES.length ? MILESTONES[i] : 100000 + (i - MILESTONES.length + 1) * 50000);
 const PHRASES = ['WOW!', 'ELECTRIFYING!', 'SHOCKING!', 'HIGH VOLTAGE!', 'LIGHTNING FAST!', 'SUPERCHARGED!',
   'UNREAL!', 'LEGENDARY!', 'SURGE SLAYER!', 'GODSPEED!', 'OVERLOAD!', 'PURE ENERGY!'];
+const FRUIT_WORDS = ['IMMORTAL!', 'UNTOUCHABLE!', 'INVINCIBLE!', 'GOD MODE!'];
+export const FRUIT_COLOR = '#c46bff';
 const COMBO_WORDS: Record<number, string> = { 2: 'NICE!', 3: 'SWEET!', 4: 'ON FIRE!', 6: 'UNSTOPPABLE!', 8: 'INSANE!', 10: 'MAX VOLTAGE!' };
 export const HYPE_LIFE = { 1: 1.0, 2: 1.5, 3: 2.2 } as const;
 
 export function newScore(best: number): Score {
   return {
     score: 0, shown: 0, combo: 1, chain: 0, comboT: -9, lastHeight: 0, slideStartHeight: 0, slideGain: 0,
-    milestone: 0, best, beaten: false, pop: -9, popups: [], hype: null, queue: [],
+    milestone: 0, best, beaten: false, pop: -9, fruits: 0, popups: [], hype: null, queue: [],
   };
 }
 
 export const fmt = (n: number) => Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 
-export type Cue = { sound: 'star' | 'win'; flash: number; shake: number; level: 1 | 2 | 3 };
+export type Cue = { sound: 'star' | 'win' | 'power'; flash: number; shake: number; level: 1 | 2 | 3 };
 
 // Call once per frame with this frame's events (before they are cleared).
 // Returns the cues (sound, flash, shake) for anything exciting that happened.
@@ -69,6 +74,14 @@ export function updateScore(sc: Score, s: GameState, events: GameEvent[], clock:
     else if (ev.type === 'coin') {
       sc.score += COIN_POINTS; sc.pop = clock;
       sc.popups.push({ text: `+${COIN_POINTS}`, x: ev.x, y: ev.y, t0: clock, color: '#ffb347', big: true });
+    } else if (ev.type === 'fruit') {
+      sc.score += FRUIT_POINTS; sc.pop = clock; sc.fruits++;
+      sc.popups.push({ text: `+${FRUIT_POINTS}`, x: ev.x, y: ev.y, t0: clock, color: FRUIT_COLOR, big: true });
+      sc.queue.unshift({ text: FRUIT_WORDS[(sc.fruits - 1) % FRUIT_WORDS.length], sub: '10 SECONDS OF POWER', level: 2 });
+      cues.push({ sound: 'power', flash: 0.4, shake: 8, level: 2 });
+    } else if (ev.type === 'smash') {
+      sc.score += SMASH_POINTS * sc.combo; sc.pop = clock;
+      sc.popups.push({ text: `SMASH +${SMASH_POINTS * sc.combo}`, x: ev.x, y: ev.y, t0: clock, color: FRUIT_COLOR, big: true });
     } else if (ev.type === 'bump') {
       const climbed = e.height > sc.slideStartHeight;
       if (climbed) {

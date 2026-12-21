@@ -9,7 +9,7 @@ export const DIRS: Record<'up' | 'down' | 'left' | 'right', Dir> = {
 };
 
 export type Tile = 'wall' | 'floor' | 'spike' | 'pulse' | 'exit' | 'cube';
-export type Pickup = 'dot' | 'star' | 'coin';
+export type Pickup = 'dot' | 'star' | 'coin' | 'fruit'; // fruit: the Volt Berry power-up
 
 export type Mover = {
   x: number; // current cell
@@ -26,7 +26,7 @@ export type Cube = { x: number; y: number; lean: number; firedAt: number; limit?
 
 // Things that happened this frame, for sound and visual effects.
 export type GameEvent = {
-  type: 'slide' | 'bump' | 'dot' | 'star' | 'coin' | 'die' | 'win' | 'cube';
+  type: 'slide' | 'bump' | 'dot' | 'star' | 'coin' | 'fruit' | 'die' | 'win' | 'cube' | 'smash' | 'unshield';
   x: number;
   y: number;
   dir?: Dir;
@@ -47,6 +47,7 @@ export type GameState = {
   stars: number;
   coins: number;
   time: number;
+  shieldUntil: number; // game time the Volt Berry's immortality runs out
   status: 'playing' | 'dead' | 'won';
   trail: { x: number; y: number }[];
   pickupVersion: number; // bumps whenever a pickup is taken
@@ -101,6 +102,12 @@ export function wispAlpha(w: Wisp, time: number) {
   return Math.max(0, Math.min(1, age / WISP_FADE, (WISP_LIFE - age) / WISP_FADE));
 }
 
+// Volt Berry: eat it and nothing can hurt you for SHIELD_TIME seconds. Drones and wisps
+// you touch are smashed, and the serpent can't bite.
+export const SHIELD_TIME = 10;
+export const shielded = (s: GameState) => s.status === 'playing' && s.time < s.shieldUntil;
+export const shieldLeft = (s: GameState) => Math.max(0, s.shieldUntil - s.time);
+
 export const PLAYER_SPEED = 20; // cells / second
 export const ENEMY_SPEED = 3.2;
 export const PULSE_PERIOD = 2.4; // seconds; lit for the second half
@@ -154,7 +161,7 @@ export function parseLevel(def: LevelDef): GameState {
 
   return {
     cols, rows, tiles, pickups, player, enemies, cubes, leanLimit: def.lean ?? DEFAULT_LEAN, totalDots,
-    queued: null, dots: 0, stars: 0, coins: 0, time: 0,
+    queued: null, dots: 0, stars: 0, coins: 0, time: 0, shieldUntil: 0,
     status: 'playing', trail: [], pickupVersion: 0, bump: -1, slideFrom: null, events: [],
   };
 }
@@ -195,10 +202,11 @@ function enterCell(s: GameState) {
     s.events.push({ type: pick, x, y });
     if (pick === 'dot') s.dots++;
     else if (pick === 'star') s.stars++;
+    else if (pick === 'fruit') s.shieldUntil = s.time + SHIELD_TIME;
     else s.coins++;
   }
   const tile = s.tiles[y][x];
-  if (tile === 'spike' || (tile === 'pulse' && pulseLit(s.time)) || nextToFiringCube(s, x, y)) die(s);
+  if (!shielded(s) && (tile === 'spike' || (tile === 'pulse' && pulseLit(s.time)) || nextToFiringCube(s, x, y))) die(s);
   else if (tile === 'exit') { s.status = 'won'; s.events.push({ type: 'win', x, y }); }
 }
 
@@ -226,7 +234,9 @@ export function step(s: GameState, dt: number) {
 }
 
 function stepOnce(s: GameState, dt: number) {
+  const wasShielded = shielded(s);
   s.time += dt;
+  if (wasShielded && !shielded(s)) s.events.push({ type: 'unshield', x: s.player.x, y: s.player.y });
 
   // --- player ---
   const p = s.player;
@@ -255,7 +265,7 @@ function stepOnce(s: GameState, dt: number) {
   }
 
   // standing on pulse spikes when they light up
-  if (!p.dir && s.tiles[p.y][p.x] === 'pulse' && pulseLit(s.time)) {
+  if (!p.dir && s.tiles[p.y][p.x] === 'pulse' && pulseLit(s.time) && !shielded(s)) {
     die(s);
     return;
   }
@@ -274,7 +284,7 @@ function stepOnce(s: GameState, dt: number) {
       c.lean = 0;
     }
   }
-  if (!p.dir && nextToFiringCube(s, p.x, p.y)) {
+  if (!p.dir && nextToFiringCube(s, p.x, p.y) && !shielded(s)) {
     die(s);
     return;
   }
@@ -305,6 +315,11 @@ function stepOnce(s: GameState, dt: number) {
   for (const e of s.enemies) {
     const ep = moverPos(e);
     if (Math.abs(ep.x - pp.x) < 0.6 && Math.abs(ep.y - pp.y) < 0.6) {
+      if (shielded(s)) { // smash it
+        s.enemies = s.enemies.filter((n) => n !== e);
+        s.events.push({ type: 'smash', x: Math.round(ep.x), y: Math.round(ep.y) });
+        break;
+      }
       die(s);
       return;
     }
@@ -321,7 +336,9 @@ function stepEndless(s: GameState, e: Endless, dt: number, pp: { x: number; y: n
   const sp = e.serpent;
   if (s.time >= sp.wake) {
     sp.h = Math.min(sp.h + serpentSpeed(e) * dt, e.path.length - 1);
-    for (let i = 0; i <= SERPENT_BITE; i += 0.5) {
+    // while you're immortal it can't reach you: it hangs back just behind
+    if (shielded(s)) sp.h = Math.min(sp.h, e.path.length - 1 - (SERPENT_BITE + 1.5));
+    else for (let i = 0; i <= SERPENT_BITE; i += 0.5) {
       const q = pathPos(e, sp.h - i);
       if (Math.abs(q.x - pp.x) < 0.65 && Math.abs(q.y - pp.y) < 0.65) { e.killer = 'serpent'; return true; }
     }
@@ -341,7 +358,12 @@ function stepEndless(s: GameState, e: Endless, dt: number, pp: { x: number; y: n
     const d = Math.hypot(dx, dy) || 1;
     w.x += (dx / d) * WISP_SPEED * dt;
     w.y += (dy / d) * WISP_SPEED * dt;
-    if (wispAlpha(w, s.time) >= 1 && Math.abs(dx) < 0.55 && Math.abs(dy) < 0.55) { e.killer = 'wisp'; return true; }
+    if (wispAlpha(w, s.time) >= 1 && Math.abs(dx) < 0.55 && Math.abs(dy) < 0.55) {
+      if (!shielded(s)) { e.killer = 'wisp'; return true; }
+      w.born = s.time - WISP_LIFE; // it bursts
+      s.events.push({ type: 'smash', x: Math.round(w.x), y: Math.round(w.y) });
+    }
   }
+  e.wisps = e.wisps.filter((w) => s.time - w.born < WISP_LIFE);
   return false;
 }
