@@ -7,7 +7,7 @@
 // is the bottom row of chunk k+1, and its single opening sits right under the next
 // chunk's start cell. In each chunk's own map that opening is the exit 'E'.
 import { BANK } from './chunkbank';
-import { CHUNK_H, LAST_TIER, WORLD_W, breatherTier, chunkSpec, isBreather } from './chunkspec';
+import { CHUNK_H, LAST_TIER, WORLD_W, breatherTier, chunkSpec, isBreather, mirrorRow } from './chunkspec';
 import { BURST_EVERY, DIRS, type GameState, SERPENT_START, SERPENT_WAKE, type Tile, type Pickup, ENEMY_SPEED, parseLevel } from './engine';
 
 export { WORLD_W };
@@ -65,7 +65,7 @@ function pickChunk(w: World, k: number, sx: number, tier: number) {
   w.last = options[i];
   return Array.from({ length: CHUNK_H }, (_, y) => {
     const row = w.last.slice(y * WORLD_W, (y + 1) * WORLD_W);
-    return flip ? row.split('').reverse().join('') : row;
+    return flip ? mirrorRow(row) : row;
   });
 }
 
@@ -92,6 +92,10 @@ function addChunk(w: World) {
         case '^': tile = 'spike'; break;
         case 'x': tile = 'pulse'; break;
         case 'k': tile = 'crumble'; break;
+        case 'u': tile = 'padu'; break;
+        case 'd': tile = 'padd'; break;
+        case 'l': tile = 'padl'; break;
+        case 'r': tile = 'padr'; break;
         case 'E': tile = last ? 'exit' : 'floor'; if (!last) w.nextSx = x; break;
         case 'B': tile = 'cube'; s.cubes.push({ x, y, lean: 0, firedAt: -99, limit: lean }); break;
         case 'h': s.enemies.push({ x, y, dir: DIRS.right, t: 0, speed: ENEMY_SPEED }); break;

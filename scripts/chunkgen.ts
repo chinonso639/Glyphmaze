@@ -178,6 +178,34 @@ export function makeChunk(sp: Spec, sx: number, R: () => number): string[] | nul
     if (placed < Math.min(sp.crumbles, 1)) return null;
   }
 
+  // bounce pads: an arrow on a cell you slide through flings you out along it, so the slide turns a
+  // corner without stopping. Kept only if the whole maze still passes every check.
+  if (sp.pads > 0) {
+    const cand: P[] = [];
+    map.forEach((r, y) => r.split('').forEach((c, x) => { if (c === '.' && !stopSet.has(K(x, y))) cand.push([x, y]); }));
+    let placed = 0, tries = 0;
+    for (const [x, y] of cand.sort(() => R() - 0.5)) {
+      if (placed >= sp.pads || tries > 50) break;
+      for (const [ch, d] of [['u', DIRS.up], ['d', DIRS.down], ['l', DIRS.left], ['r', DIRS.right]].sort(() => R() - 0.5) as [string, Dir][]) {
+        if (map[y + d.dy]?.[x + d.dx] === undefined || map[y + d.dy][x + d.dx] === '#') continue;
+        tries++;
+        let next = map.slice();
+        next[y] = next[y].slice(0, x) + ch + next[y].slice(x + 1);
+        let a2 = analyse(next);
+        if (a2.badDots.length) {
+          const bad = new Set(a2.badDots);
+          next = next.map((r, yy) => r.split('').map((c, xx) => (bad.has(K(xx, yy)) ? ' ' : c)).join(''));
+          a2 = analyse(next);
+        }
+        if (!a2.winnable || a2.traps.length || a2.blockers.length || a2.squeezes.length || a2.cubeTiming.length || a2.deadEnds.length || a2.badDots.length || a2.loops || a2.padProblems.length) continue;
+        if (!analyseCrumble(next).ok) continue;
+        map = next; placed++;
+        break;
+      }
+    }
+    if (placed < Math.min(sp.pads, 1)) return null;
+  }
+
   // a coin now and then, on a dot you have to go out of your way for
   if (R() < 0.6) {
     const dotCells: P[] = [];

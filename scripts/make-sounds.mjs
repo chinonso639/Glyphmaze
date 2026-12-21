@@ -94,6 +94,8 @@ wav('crumble', 0.55, (t, k, osc) => {
   const crack = Math.exp(-((t * 40) % 5) * 1.2) * (Math.floor(t * 8) % 2 ? 0.5 : 1);
   return (0.5 * crackle(0.6) * crack + 0.35 * saw(osc(55 * (1 - k * 0.4), 0)) * (1 - k)) * Math.min(1, t * 60) * 0.7;
 });
+// pad: a springy upward boing
+wav('pad', 0.3, (t, k, osc) => (0.5 * Math.sin(osc(260 + 700 * k * k, 0) * Math.PI * 2) + 0.15 * sq(osc(520 + 1400 * k * k, 1))) * Math.min(1, t * 80, (1 - k) * 2.5) * 0.55);
 // ---- music: two loops of the same length that play together. The danger layer fades in as the Surge closes in.
 const BPM = 128, BEAT = 60 / BPM, BARS = 8, LOOP = BARS * 4 * BEAT;
 const ROOTS = [55, 55, 43.65, 49, 55, 55, 41.2, 49]; // A A F G A A E G (bass, Hz)

@@ -11,6 +11,7 @@ export function chunkSpec(k: number) {
     pulses: k < 3 ? 0 : Math.min(1 + Math.floor((k - 3) / 2), 5),
     stubs: k < 1 ? 0 : Math.min(1 + Math.floor(k / 3), 5),
     crumbles: k < 4 ? 0 : Math.min(1 + Math.floor((k - 4) / 2), 5),
+    pads: k < 9 ? 0 : Math.min(1 + Math.floor((k - 9) / 3), 4),
     lean: Math.max(0.8, +(1.6 - k * 0.04).toFixed(2)),
   };
 }
@@ -24,3 +25,6 @@ export type Spec = ReturnType<typeof chunkSpec>;
 
 // Past this chunk the maze itself stops getting harder (only the cubes' lean limit, the Surge and the wisps still do).
 export const LAST_TIER = 15;
+
+// a row of a chunk seen in a mirror: reversed, with the left and right bounce pads swapped
+export const mirrorRow = (r: string) => r.split('').reverse().map((c) => (c === 'l' ? 'r' : c === 'r' ? 'l' : c)).join('');

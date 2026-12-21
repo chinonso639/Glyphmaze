@@ -137,6 +137,18 @@ for (let seed = 1; seed <= 6; seed++) {
   if (cr[2]) s.crumbling.push({ x: cr[2][0], y: cr[2][1], at: s.time + 0.15 });
   save('crumble', createRenderer(Skia, typeface)(frameOf(s, size, cy, 3), { w: W, h: H, size, pal: paletteFor(3), rock: true }));
 }
+// close-up: bounce pads
+{
+  const w = newWorld(4), s = w.s;
+  while (w.chunks < 14) { s.player.y -= 23; growWorld(w); }
+  const pads: [number, number][] = [];
+  s.tiles.forEach((r, y) => r.forEach((tt, x) => { if (tt.startsWith('pad')) pads.push([x, y]); }));
+  pads.sort((a, b) => b[1] - a[1]);
+  const [px, py] = pads[0];
+  s.player = { x: px, y: Math.min(py + 1, s.rows - 2), dir: null, t: 0 };
+  while (isWall(s, s.player.x, s.player.y) && s.player.x < s.cols - 2) s.player.x++;
+  save('pads', createRenderer(Skia, typeface)(frameOf(s, size, py, 3), { w: W, h: H, size, pal: paletteFor(3), rock: true }));
+}
 // close-up: a Path Beacon trail
 {
   const w = newWorld(5), s = w.s;

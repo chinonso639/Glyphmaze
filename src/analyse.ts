@@ -2,30 +2,27 @@
 // generator: which dots can be collected, dead-end traps, drones blocking corridors,
 // and spike-cube squeezes. Ignores timing; the hazards it rejects are the ones that
 // no amount of good timing gets you past.
-import { parseLevel, isWall, DIRS } from './engine';
+import { parseLevel, isWall, isPad, slideCells, DIRS } from './engine';
 
 export function analyse(map: string[]) {
   const s = parseLevel({ name: '', map });
   const key = (x: number, y: number) => `${x},${y}`;
   type Slide = { from: string; to: string; cells: string[]; dx: number; dy: number };
   const slides: Slide[] = [];
+  let loops = 0;
   const start = key(s.player.x, s.player.y);
   const seen = new Set([start]);
   const q: [number, number][] = [[s.player.x, s.player.y]];
   while (q.length) {
     const [x0, y0] = q.shift()!;
     for (const d of Object.values(DIRS)) {
-      let x = x0, y = y0, end = '';
-      const cells: string[] = [];
-      if (isWall(s, x + d.dx, y + d.dy)) continue;
-      while (!isWall(s, x + d.dx, y + d.dy)) {
-        x += d.dx; y += d.dy; cells.push(key(x, y));
-        const t = s.tiles[y][x];
-        if (t === 'spike') { end = 'DEAD'; break; }
-        if (t === 'exit') { end = 'EXIT'; break; }
-      }
-      if (!end) end = key(x, y);
-      slides.push({ from: key(x0, y0), to: end, cells, dx: d.dx, dy: d.dy });
+      if (isWall(s, x0 + d.dx, y0 + d.dy)) continue;
+      const r = slideCells(s, x0, y0, d);
+      const cells = r.cells.map((c) => key(c.x, c.y));
+      if (r.end === 'loop') loops++;
+      const end = r.end === 'spike' || r.end === 'loop' ? 'DEAD' : r.end === 'exit' ? 'EXIT' : key(r.x, r.y);
+      const x = r.x, y = r.y;
+      slides.push({ from: key(x0, y0), to: end, cells, dx: r.dir.dx, dy: r.dir.dy });
       if (end !== 'DEAD' && end !== 'EXIT' && !seen.has(end)) { seen.add(end); q.push([x, y]); }
     }
   }
@@ -40,6 +37,12 @@ export function analyse(map: string[]) {
     if (c === '.') badDots.push(key(x, y));
     if (c === '*' || c === 'c') badPickups.push(`${c}@${key(x, y)}`);
   }));
+  // bounce pads must be flown over by a slide that is part of a way through (and never stopped on)
+  const padsUsed = new Set<string>();
+  for (const sl of slides) if (good.has(sl.from) && good.has(sl.to)) sl.cells.forEach((c) => { const [cx, cy] = c.split(',').map(Number); if (isPad(s.tiles[cy][cx]) && c !== sl.to) padsUsed.add(c); });
+  const pads: string[] = [];
+  s.tiles.forEach((r, y) => r.forEach((tt, x) => { if (isPad(tt)) pads.push(key(x, y)); }));
+  const padProblems = pads.filter((k) => !padsUsed.has(k) || seen.has(k)); // unused, or a place you can stop
   const traps = [...seen].filter((k) => !good.has(k));
 
   // Drones that patrol ALONG a corridor the player has to slide down. You can't get
@@ -100,7 +103,7 @@ export function analyse(map: string[]) {
     const onward = slides.some((o) => o.from === sl.to && good.has(o.to) && !(o.dx === -sl.dx && o.dy === -sl.dy));
     if (!onward) deadEnds.add(sl.to);
   }
-  return { badDots, badPickups, traps, blockers, squeezes, cubeTiming, deadEnds: [...deadEnds], winnable: good.has(start) };
+  return { loops, padProblems, badDots, badPickups, traps, blockers, squeezes, cubeTiming, deadEnds: [...deadEnds], winnable: good.has(start) };
 }
 
 // Crumbling floor ('k'): a tile you cross once. It drops away behind you, so a slide that comes back
@@ -123,19 +126,17 @@ export function analyseCrumble(map: string[]) {
     const out: string[] = [];
     for (const d of Object.values(DIRS)) {
       if (isWall(s, x0 + d.dx, y0 + d.dy)) continue;
-      let x = x0, y = y0, m = m0, end = '';
-      while (!isWall(s, x + d.dx, y + d.dy)) {
-        x += d.dx; y += d.dy;
-        const t = s.tiles[y][x];
-        if (t === 'spike') { end = 'DEAD'; break; }
-        if (t === 'exit') { end = 'EXIT'; break; }
-        if (t === 'crumble') {
-          const bit = 1 << idx.get(`${x},${y}`)!;
-          if (m & bit) { end = 'DEAD'; break; } // already gone
-          m |= bit;
-        }
+      const r = slideCells(s, x0, y0, d);
+      let m = m0, end = '';
+      if (r.end === 'loop' || r.end === 'spike') end = 'DEAD';
+      for (const c of r.cells) {
+        if (s.tiles[c.y][c.x] !== 'crumble') continue;
+        const bit = 1 << idx.get(`${c.x},${c.y}`)!;
+        if (m & bit) { end = 'DEAD'; break; } // already gone
+        m |= bit;
       }
-      if (!end) end = s.tiles[y][x] === 'crumble' ? 'DEAD' : sk(x, y, m);
+      if (!end) end = r.end === 'exit' ? 'EXIT' : s.tiles[r.y][r.x] === 'crumble' ? 'DEAD' : sk(r.x, r.y, m);
+      const x = r.x, y = r.y;
       out.push(end);
       if (end !== 'DEAD' && end !== 'EXIT' && !seen.has(end)) { seen.add(end); q.push([x, y, m]); }
     }

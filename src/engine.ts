@@ -8,7 +8,7 @@ export const DIRS: Record<'up' | 'down' | 'left' | 'right', Dir> = {
   right: { dx: 1, dy: 0 },
 };
 
-export type Tile = 'wall' | 'floor' | 'spike' | 'pulse' | 'exit' | 'cube' | 'crumble' | 'pit';
+export type Tile = 'wall' | 'floor' | 'spike' | 'pulse' | 'exit' | 'cube' | 'crumble' | 'pit' | 'padu' | 'padd' | 'padl' | 'padr';
 export type Pickup = 'dot' | 'star' | 'coin' | 'fruit' | 'beacon'; // fruit: Volt Berry, beacon: Path Beacon
 
 export type Mover = {
@@ -26,7 +26,7 @@ export type Cube = { x: number; y: number; lean: number; firedAt: number; limit?
 
 // Things that happened this frame, for sound and visual effects.
 export type GameEvent = {
-  type: 'slide' | 'bump' | 'dot' | 'star' | 'coin' | 'fruit' | 'beacon' | 'unguide' | 'die' | 'win' | 'cube' | 'smash' | 'unshield' | 'surge' | 'crumble' | 'fall';
+  type: 'slide' | 'bump' | 'dot' | 'star' | 'coin' | 'fruit' | 'beacon' | 'unguide' | 'die' | 'win' | 'cube' | 'smash' | 'unshield' | 'surge' | 'crumble' | 'fall' | 'pad';
   x: number;
   y: number;
   dir?: Dir;
@@ -134,6 +134,9 @@ export const ENEMY_SPEED = 3.2;
 export const PULSE_PERIOD = 2.4; // seconds; lit for the second half
 export const CUBE_FIRE = 1.2; // seconds the cube's spikes stay out
 export const DEFAULT_LEAN = 1.5;
+// Bounce pads: slide onto one and you are flung out along its arrow without stopping.
+export const PAD_DIR: Partial<Record<Tile, Dir>> = { padu: DIRS.up, padd: DIRS.down, padl: DIRS.left, padr: DIRS.right };
+export const isPad = (t: Tile) => t in PAD_DIR;
 // Crumbling floor: it cracks as you step on it and drops away CRUMBLE_DELAY seconds later, leaving a pit.
 // A slide crosses it long before then; coming back the same way means falling.
 export const CRUMBLE_DELAY = 0.35;
@@ -175,6 +178,10 @@ export function parseLevel(def: LevelDef): GameState {
         case '^': tile = 'spike'; break;
         case 'x': tile = 'pulse'; break;
         case 'k': tile = 'crumble'; break;
+        case 'u': tile = 'padu'; break;
+        case 'd': tile = 'padd'; break;
+        case 'l': tile = 'padl'; break;
+        case 'r': tile = 'padr'; break;
         case 'E': tile = 'exit'; break;
         case 'B': tile = 'cube'; cubes.push({ x, y, lean: 0, firedAt: -99 }); break;
         case 'S': player = { x, y, dir: null, t: 0 }; break;
@@ -197,6 +204,24 @@ export function parseLevel(def: LevelDef): GameState {
 
 export function isWall(s: GameState, x: number, y: number) {
   return x < 0 || y < 0 || x >= s.cols || y >= s.rows || s.tiles[y][x] === 'wall' || s.tiles[y][x] === 'cube';
+}
+
+// Everything a slide from (x0,y0) going d passes through, following bounce pads: the cells, the
+// direction it ends moving in, and how it ends (spike, exit, an endless pad loop, or just stopping at a wall).
+export function slideCells(s: GameState, x0: number, y0: number, d: Dir) {
+  const cells: { x: number; y: number }[] = [];
+  let x = x0, y = y0, end: 'stop' | 'spike' | 'exit' | 'loop' = 'stop';
+  for (let n = 0; !isWall(s, x + d.dx, y + d.dy); n++) {
+    if (n > 300) { end = 'loop'; break; }
+    x += d.dx; y += d.dy;
+    cells.push({ x, y });
+    const t = s.tiles[y][x];
+    if (t === 'spike') { end = 'spike'; break; }
+    if (t === 'exit') { end = 'exit'; break; }
+    const pd = PAD_DIR[t];
+    if (pd) d = pd;
+  }
+  return { cells, dir: d, end, x, y };
 }
 
 export function moverPos(m: Mover) {
@@ -240,6 +265,8 @@ function enterCell(s: GameState) {
     s.crumbling.push({ x, y, at: s.time + CRUMBLE_DELAY });
     s.events.push({ type: 'crumble', x, y });
   }
+  const pd = PAD_DIR[tile];
+  if (pd && s.player.dir) { s.player.dir = pd; s.events.push({ type: 'pad', x, y, dir: pd }); }
   if (!shielded(s) && (tile === 'spike' || tile === 'pit' || (tile === 'pulse' && pulseLit(s.time)) || nextToFiringCube(s, x, y))) die(s);
   else if (tile === 'exit') { s.status = 'won'; s.events.push({ type: 'win', x, y }); }
 }

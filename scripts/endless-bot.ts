@@ -5,7 +5,7 @@
 // Run: node --import ./scripts/ts-resolve.mjs --experimental-strip-types scripts/endless-bot.ts [runs] [react]
 import { newWorld, growWorld, chunkOfRow } from '../src/endless.ts';
 import { newScore, updateScore } from '../src/hype.ts';
-import { step, swipe, isWall, DIRS, type GameState, type Dir } from '../src/engine.ts';
+import { step, swipe, isWall, slideCells, DIRS, type GameState, type Dir } from '../src/engine.ts';
 
 const DT = 1 / 60;
 const runs = Number(process.argv[2] ?? 6), REACT = Number(process.argv[3] ?? 0.35), LIMIT = 400;
@@ -23,14 +23,15 @@ function plan(s: GameState): Dir[] | null {
   for (let i = 0; i < nodes.length && nodes.length < 8000; i++) {
     const { x: x0, y: y0, m: m0 } = nodes[i];
     for (const d of Object.values(DIRS)) {
-      let x = x0, y = y0, m = m0, dead = false;
-      if (isWall(s, x + d.dx, y + d.dy)) continue;
-      while (!isWall(s, x + d.dx, y + d.dy)) {
-        x += d.dx; y += d.dy;
-        const t = s.tiles[y][x];
-        if (t === 'spike' || t === 'pit') { dead = true; break; }
-        if (t === 'crumble') { const b = bitOf(K(x, y)); if (m & b) { dead = true; break; } m |= b; }
+      if (isWall(s, x0 + d.dx, y0 + d.dy)) continue;
+      const r = slideCells(s, x0, y0, d);
+      let m = m0, dead = r.end === 'spike' || r.end === 'loop';
+      for (const c of r.cells) {
+        const t = s.tiles[c.y][c.x];
+        if (t === 'pit') { dead = true; break; }
+        if (t === 'crumble') { const b = bitOf(K(c.x, c.y)); if (m & b) { dead = true; break; } m |= b; }
       }
+      const x = r.x, y = r.y;
       if (dead || s.tiles[y][x] === 'crumble') continue;
       const id = `${K(x, y)}|${m}`;
       if (seen.has(id)) continue;

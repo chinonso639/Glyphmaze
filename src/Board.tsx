@@ -1,6 +1,6 @@
 import React, { memo } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
-import { crumbleProgress, GameState, Tile, Pickup, moverPos, pulseLit, PULSE_PERIOD, Cube, cubeFiring, CUBE_FIRE, Endless, pathPos, SERPENT_LEN, SERPENT_BITE, wispAlpha, shielded, shieldLeft, guideLeft } from './engine';
+import { PAD_DIR, crumbleProgress, GameState, Tile, Pickup, moverPos, pulseLit, PULSE_PERIOD, Cube, cubeFiring, CUBE_FIRE, Endless, pathPos, SERPENT_LEN, SERPENT_BITE, wispAlpha, shielded, shieldLeft, guideLeft } from './engine';
 import { BEACON_COLOR, FRUIT_COLOR } from './hype';
 import { type Stop, trailCells, trailGlow } from './guide';
 import { SKINS, type Skin, skinLook } from './skins';
@@ -282,6 +282,16 @@ export default function Board({ s, size, pal, clock, fx, bolt, seed, rows, rock,
         if (lit && rand() < 0.5) {
           dyn.push(...lightning(rand, x * size + 2, y * size + size * 0.4, x * size + size - 2, y * size + size * 0.4, size, size * 0.15, `pa${x},${y}`, 1.5, '#fff', C.spike));
         }
+      } else if (PAD_DIR[t]) {
+        const pd = PAD_DIR[t]!, ang = pd.dy < 0 ? 0 : pd.dx > 0 ? 90 : pd.dy > 0 ? 180 : 270, bw = Math.max(2, size * 0.09), ch = size * 0.3;
+        dyn.push(
+          <View key={`pad${x},${y}`} style={{ position: 'absolute', left: x * size + size * 0.1, top: y * size + size * 0.1, width: size * 0.8, height: size * 0.8, borderRadius: size * 0.12, borderWidth: Math.max(1.5, size * 0.05), borderColor: 'rgba(56,232,255,0.7)', backgroundColor: 'rgba(56,232,255,0.12)', boxShadow: `0 0 ${size * 0.25}px rgba(56,232,255,0.6)`, transform: [{ rotate: `${ang}deg` }], alignItems: 'center', justifyContent: 'center', overflow: 'hidden' } as object}>
+            {[0, 1].map((i) => {
+              const off = (((clock * 1.6 + i * 0.5) % 1) - 0.5) * size * 0.5, a = 0.4 + 0.6 * (1 - Math.abs(off) / (size * 0.25));
+              return <View key={i} style={{ position: 'absolute', top: size * 0.4 - ch / 2 + off, width: ch, height: ch, borderTopWidth: bw, borderLeftWidth: bw, borderColor: '#ffffff', opacity: a, transform: [{ rotate: '45deg' }], boxShadow: '0 0 6px #38e8ff' } as object} />;
+            })}
+          </View>,
+        );
       } else if (t === 'crumble' || t === 'pit') {
         const pr = t === 'crumble' ? crumbleProgress(s, x, y) : 0, bw = Math.max(1.5, size * 0.06);
         const jx = pr > 0 ? (hash(Math.floor(clock * 40), x * 7 + y) - 0.5) * size * 0.1 : 0;

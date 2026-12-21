@@ -5,7 +5,7 @@
 // A web boxShadow of blur B is a blur of sigma B / 2 here.
 // Skia is passed in, so scripts/render-check.ts can run this same code on a computer.
 import type { Skia as SkiaInstance, SkCanvas, SkColor, SkFont, SkPaint, SkPath, SkPicture, SkTypeface } from '@shopify/react-native-skia';
-import { CUBE_FIRE, crumbleProgress, type Cube, type Endless, type GameState, PULSE_PERIOD, SERPENT_BITE, SERPENT_LEN, cubeFiring, guideLeft, moverPos, pathPos, pulseLit, shieldLeft, shielded, wispAlpha } from './engine';
+import { CUBE_FIRE, PAD_DIR, crumbleProgress, type Cube, type Endless, type GameState, PULSE_PERIOD, SERPENT_BITE, SERPENT_LEN, cubeFiring, guideLeft, moverPos, pathPos, pulseLit, shieldLeft, shielded, wispAlpha } from './engine';
 import { trailCells, trailGlow } from './guide';
 import { SKINS, skinLook } from './skins';
 import { DARK_ALPHA, DARK_INNER, DARK_OUTER } from './zones';
@@ -417,6 +417,20 @@ export function createRenderer(Skia: SkiaApi, typeface: SkTypeface | null) {
         if (t === 'pulse') {
           spikes(c, x, y, size, lit ? C.spike : warning ? '#a0283f' : C.pulseOff, lit, warning && Math.floor(s.time * 20) % 2 ? 0.5 : 1);
           if (lit && rand() < 0.5) lightning(c, rand, x * size + 2, (y + 0.4) * size, (x + 1) * size - 2, (y + 0.4) * size, size, size * 0.15, 1.5, C.spike);
+        } else if (PAD_DIR[t]) {
+          const pd = PAD_DIR[t]!, cx = x * size + half, cy = y * size + half, w = Math.max(2, size * 0.09);
+          const ang = pd.dy < 0 ? 0 : pd.dx > 0 ? 90 : pd.dy > 0 ? 180 : 270;
+          box(c, x * size + size * 0.1, y * size + size * 0.1, size * 0.8, size * 0.8, fill('#38e8ff', 0.12), size * 0.12);
+          box(c, x * size + size * 0.1, y * size + size * 0.1, size * 0.8, size * 0.8, stroke('#38e8ff', Math.max(1.5, size * 0.05), 0.7), size * 0.12);
+          c.save();
+          c.translate(cx, cy);
+          c.rotate(ang, 0, 0);
+          for (let i = 0; i < 2; i++) {
+            const off = (((clock * 1.6 + i * 0.5) % 1) - 0.5) * size * 0.5, sw = size * 0.22, a = 0.4 + 0.6 * (1 - Math.abs(off) / (size * 0.25));
+            line(c, -sw, off + sw * 0.5, 0, off - sw * 0.4, w, '#ffffff', '#38e8ff', a);
+            line(c, 0, off - sw * 0.4, sw, off + sw * 0.5, w, '#ffffff', '#38e8ff', a);
+          }
+          c.restore();
         } else if (t === 'crumble' || t === 'pit') {
           const pr = t === 'crumble' ? crumbleProgress(s, x, y) : 0, w = Math.max(1.5, size * 0.06);
           const jx = pr > 0 ? (hash(Math.floor(clock * 40), x * 7 + y) - 0.5) * size * 0.1 : 0;
