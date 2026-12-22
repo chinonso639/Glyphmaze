@@ -1,13 +1,12 @@
-// Draws a whole game frame into one Skia picture: the phone app's renderer (the web version
-// uses Board.tsx, and this copies its look: same shapes, colours and glows). Views with glows
-// are far too slow on a phone, so here walls and pickups are recorded once per strip of rows
-// and replayed, and each glow is a blurred copy of its shape, which the GPU draws cheaply.
+// Draws a whole game frame into one Skia picture: the phone app's renderer (and the web's,
+// through src/canvas2d.ts). Views with glows are far too slow on a phone, so here walls and
+// pickups are recorded once per strip of rows and replayed, and each glow is a blurred copy of its shape, which the GPU draws cheaply.
 // A web boxShadow of blur B is a blur of sigma B / 2 here.
 // Skia is passed in, so scripts/render-check.ts can run this same code on a computer.
-import type { Skia as SkiaInstance, SkCanvas, SkColor, SkFont, SkPaint, SkPath, SkPicture, SkTypeface } from '@shopify/react-native-skia';
+import type { Skia as SkiaInstance, SkCanvas, SkColor, SkFont, SkImage, SkPaint, SkPath, SkPicture, SkTypeface } from '@shopify/react-native-skia';
 import { CUBE_FIRE, PAD_DIR, crumbleProgress, inStasis, laserState, type Cube, type Endless, type GameState, PULSE_PERIOD, SERPENT_BITE, SERPENT_LEN, cubeFiring, guideLeft, moverPos, pathPos, pulseLit, shieldLeft, shielded, wispAlpha } from './engine';
 import { isCalm } from './calm';
-import { trailCells, trailGlow } from './guide';
+import { type Stop, TRAIL_PHASES, trailCells, trailGlow } from './guide';
 import { SKINS, skinLook } from './skins';
 import { DARK_ALPHA, DARK_INNER, DARK_OUTER } from './zones';
 import { BOLT_FADE, FX_LIFE, type Frame, hash, surgeOf } from './frame';
@@ -15,7 +14,7 @@ import { BEACON_COLOR, FRUIT_COLOR, HYPE_LIFE } from './hype';
 import { AURA, C, PALETTES, type Palette } from './theme';
 
 type SkiaApi = typeof SkiaInstance;
-const BAND_ROWS = 6;
+export const BAND_ROWS = 6;
 const GOLD = '#ffd23f';
 const HOT = '#ff2e4d';
 const HOT_DARK = '#5c0614';
@@ -23,7 +22,7 @@ const SERPENT = HOT;
 const WISP = '#38e8ff';
 
 export type View = { w: number; h: number; size: number; pal: Palette; rock: boolean };
-type Band = { walls: SkPicture; pickups: SkPicture; left: number };
+type Band = { i: number; walls: SkPicture; pickups: SkPicture; left: number };
 
 // elastic "slam in": starts big, overshoots, settles at 1
 const slam = (t: number, from: number) => (t >= 1 ? 1 : 1 + (from - 1) * Math.exp(-6 * t) * Math.cos(t * 9));
@@ -132,7 +131,7 @@ export function createRenderer(Skia: SkiaApi, typeface: SkTypeface | null) {
     c.drawPath(spikePath, fill(col, a));
     c.restore();
   };
-  // the Path Beacon (Board.tsx draws the same): a golden orb with an arrow pointing up
+  // the Path Beacon (Art.tsx has the same for the menus): a golden orb with an arrow pointing up
   const chevronUp = (() => { const b = Skia.PathBuilder.Make(); b.moveTo(-0.5, 0.25).lineTo(0, -0.25).lineTo(0.5, 0.25); return b.build(); })();
   const beacon = (c: SkCanvas, cx: number, cy: number, size: number) => {
     const d = size * 0.72, r = d / 2;
@@ -145,7 +144,7 @@ export function createRenderer(Skia: SkiaApi, typeface: SkTypeface | null) {
     c.drawPath(chevronUp, stroke('#3a2a00', 0.26));
     c.restore();
   };
-  // the Stasis Cell (Board.tsx draws the same): an ice crystal
+  // the Stasis Cell (Art.tsx has the same for the menus): an ice crystal
   const crystal = (c: SkCanvas, cx: number, cy: number, size: number) => {
     const d = size * 0.54, b = Math.max(1.5, size * 0.05), i = d * 0.42;
     c.save();
@@ -156,7 +155,7 @@ export function createRenderer(Skia: SkiaApi, typeface: SkTypeface | null) {
     box(c, cx - i / 2, cy - i / 2, i, i, fill('#1a7fa8'));
     c.restore();
   };
-  // the Volt Berry (Board.tsx draws the same)
+  // the Volt Berry (Art.tsx has the same for the menus)
   const berry = (c: SkCanvas, cx: number, cy: number, size: number) => {
     const d = size * 0.72, r = d / 2, y = cy + size * 0.06, leaf = size * 0.26;
     circle(c, cx, y, r, blur(FRUIT_COLOR, size * 0.35));
@@ -216,13 +215,66 @@ export function createRenderer(Skia: SkiaApi, typeface: SkTypeface | null) {
     c.restore();
   };
 
+  // Text that grows and tilts (the catchphrase). Drawn as letters, every frame would blur every
+  // letter again at its new size, which phones can't keep up with. So the words and their halo
+  // are painted once, in white, and those pictures are moved, scaled and tinted.
+  type Splash = { img: SkImage; w: number; h: number; pad: number; res: number };
+  const splashes = new Map<string, Splash | null>();
+  const tints = new Map<string, Cached>();
+  const tint = (c: string, a: number) => {
+    const e = make(tints, c, (p) => { p.setColor(color('#ffffff')); p.setColorFilter(Skia.ColorFilter.MakeBlend(color(c), 5 /* SrcIn */)); });
+    setAlpha(e, a);
+    return e.p;
+  };
+  const paintSplash = (str: string, fs: number, sigma: number, res: number): Splash | null => {
+    const pad = Math.ceil(sigma * 3) + 4, w = textWidth(str, fs) + pad * 2, h = fs * 1.3 + pad * 2;
+    const surface = Skia.Surface.Make(Math.ceil(w * res), Math.ceil(h * res));
+    if (!surface) return null;
+    const c = surface.getCanvas();
+    c.scale(res, res);
+    c.drawText(str, pad, h / 2 + fs * 0.35, sigma ? blur('#ffffff', sigma) : fill('#ffffff'), fontOf(fs, typeface!));
+    surface.flush();
+    return { img: surface.makeImageSnapshot(), w, h, pad, res };
+  };
+  const splashText = (c: SkCanvas, str: string, y: number, fs: number, col: string, halo: string, a: number, maxW: number, haloR: number) => {
+    if (!typeface || a <= 0) return;
+    const k = Math.min(1, maxW / (textWidth(str, fs) || 1));
+    for (const [sigma, res, tone] of [[haloR / 2, 1, halo], [0, 3, col]] as const) {
+      const key = `${fs}|${sigma}|${str}`;
+      if (!splashes.has(key)) {
+        if (splashes.size >= 24) splashes.clear();
+        splashes.set(key, paintSplash(str, fs, sigma, res));
+      }
+      const s = splashes.get(key);
+      if (!s) { text(c, str, 0, y, fs, col, halo, a, maxW, haloR); return; }
+      c.drawImageRectOptions(s.img, { x: 0, y: 0, width: s.w * res, height: s.h * res }, { x: (-s.w * k) / 2, y: y - (s.h * k) / 2, width: s.w * k, height: s.h * k }, 1 /* linear */, 0 /* no mipmaps */, tint(tone, a));
+    }
+  };
+
+  // the Path Beacon's arrows: one path for each step of the light pulse, made once per route
+  let trail: { route: Stop[]; size: number; paths: SkPath[] } | null = null;
+  const trailPaths = (route: Stop[], size: number) => {
+    if (trail?.route === route && trail.size === size) return trail.paths;
+    const b = Array.from({ length: TRAIL_PHASES }, () => Skia.PathBuilder.Make()), u = size * 0.51;
+    for (const t of trailCells(route)) {
+      // a chevron pointing (dx, dy)
+      const cx = (t.x + 0.5) * size, cy = (t.y + 0.5) * size, at = (f: number, r: number) => [cx + (t.dx * f - t.dy * r) * u, cy + (t.dy * f + t.dx * r) * u] as const;
+      b[t.i % TRAIL_PHASES].moveTo(...at(-0.25, -0.5)).lineTo(...at(0.25, 0)).lineTo(...at(-0.25, 0.5));
+    }
+    trail = { route, size, paths: b.map((p) => p.build()) };
+    return trail.paths;
+  };
+
   // ---------- strips of maze, recorded once ----------
   const bands = new Map<string, Band>();
-  const record = (fn: (c: SkCanvas) => void) => {
+  const record = (fn: (c: SkCanvas) => void, x: number, y: number, w: number, h: number) => {
     const r = Skia.PictureRecorder();
-    fn(r.beginRecording());
+    fn(r.beginRecording(Skia.XYWHRect(x, y, w, h)));
     return r.finishRecordingAsPicture();
   };
+
+  // the area a strip of rows is drawn in, with room for glows
+  const strip = (s: GameState, size: number, y0: number, y1: number) => [-size * 2, (y0 - 2) * size, (s.cols + 4) * size, (y1 - y0 + 5) * size] as const;
 
   function wallPicture(s: GameState, size: number, pal: Palette, rock: boolean, y0: number, y1: number) {
     const open = (x: number, y: number) => x >= 0 && y >= 0 && x < s.cols && y < s.rows && s.tiles[y][x] !== 'wall' && s.tiles[y][x] !== 'cube';
@@ -253,7 +305,7 @@ export function createRenderer(Skia: SkiaApi, typeface: SkTypeface | null) {
         }
         flush(s.cols);
       }
-    });
+    }, ...strip(s, size, y0, y1));
   }
 
   const pickupPicture = (s: GameState, size: number, pal: Palette, y0: number, y1: number) => record((c) => {
@@ -276,7 +328,7 @@ export function createRenderer(Skia: SkiaApi, typeface: SkTypeface | null) {
         else if (p === 'stasis') crystal(c, cx, cy, size);
       }
     }
-  });
+  }, ...strip(s, size, y0, y1));
 
   // the dark zone's gradient paint (made once per tile size)
   let dark: { size: number; p: SkPaint } | null = null;
@@ -301,7 +353,7 @@ export function createRenderer(Skia: SkiaApi, typeface: SkTypeface | null) {
       let left = 0; // pickups left in this strip: changes exactly when one is taken
       for (let y = a; y <= b; y++) for (const p of s.pickups[y]) if (p) left++;
       let band = bands.get(key);
-      if (!band) bands.set(key, (band = { walls: wallPicture(s, v.size, v.pal, v.rock, a, b), pickups: pickupPicture(s, v.size, v.pal, a, b), left }));
+      if (!band) bands.set(key, (band = { i, walls: wallPicture(s, v.size, v.pal, v.rock, a, b), pickups: pickupPicture(s, v.size, v.pal, a, b), left }));
       else if (band.left !== left) { band.pickups.dispose(); band.pickups = pickupPicture(s, v.size, v.pal, a, b); band.left = left; }
       keep.add(key);
       out.push(band);
@@ -404,14 +456,14 @@ export function createRenderer(Skia: SkiaApi, typeface: SkTypeface | null) {
   }
 
   // the maze and everything in it, in board coordinates
-  function drawBoard(c: SkCanvas, f: Frame, v: View) {
-    const { s, clock } = f, { size, pal } = v, half = size / 2;
-    const y0 = Math.max(0, Math.floor(f.camY / size) - 1), y1 = Math.min(s.rows - 1, Math.ceil((f.camY + v.h) / size) + 1);
+  const rowsSeen = (f: Frame, v: View) => [Math.max(0, Math.floor(f.camY / v.size) - 1), Math.min(f.s.rows - 1, Math.ceil((f.camY + v.h) / v.size) + 1)] as const;
+  function drawBoard(c: SkCanvas, f: Frame, v: View, maze: boolean) {
+    const { s, clock } = f, { size, pal } = v, half = size / 2, [y0, y1] = rowsSeen(f, v);
     const seen = (y: number) => y >= y0 - 1 && y <= y1 + 1;
     let n = 0;
     const rand = () => hash(f.seed % 9973, n++);
 
-    const strips = visibleBands(s, v, y0, y1);
+    const strips = maze ? visibleBands(s, v, y0, y1) : [];
     for (const b of strips) c.drawPicture(b.walls);
     // occasional power flicker across the whole maze (the background is black, so dimming = black on top)
     const f1 = hash(Math.floor(clock * 14)), dim = isCalm() ? 0 : f1 > 0.985 ? 0.65 : f1 > 0.96 ? 0.3 : 0;
@@ -561,18 +613,12 @@ export function createRenderer(Skia: SkiaApi, typeface: SkTypeface | null) {
 
     // Path Beacon trail: glowing arrows along the route up, a ring on the goal
     if (f.guide && f.guide.length > 1) {
-      const blink = guideLeft(s) < 2 && Math.floor(clock * 8) % 2 ? 0.3 : 1, ch = size * 0.3;
-      for (const t of trailCells(f.guide)) {
-        if (!seen(t.y)) continue;
-        const a = trailGlow(t.i, clock) * blink;
-        c.save();
-        c.translate(t.x * size + half, t.y * size + half);
-        c.rotate((Math.atan2(t.dy, t.dx) * 180) / Math.PI + 90, 0, 0);
-        c.scale(ch * 1.7, ch * 1.7);
-        c.drawPath(chevronUp, stroke(BEACON_COLOR, 0.6, 0.4 * a));
-        c.drawPath(chevronUp, stroke('#fff6c8', 0.22, a));
-        c.restore();
-      }
+      const blink = guideLeft(s) < 2 && Math.floor(clock * 8) % 2 ? 0.3 : 1, u = size * 0.51;
+      trailPaths(f.guide, size).forEach((p, i) => {
+        const a = trailGlow(i, clock) * blink;
+        c.drawPath(p, stroke(BEACON_COLOR, 0.6 * u, 0.4 * a));
+        c.drawPath(p, stroke('#fff6c8', 0.22 * u, a));
+      });
       const g = f.guide[f.guide.length - 1], r = size * (0.5 + 0.12 * Math.sin(clock * 6)), w = Math.max(2, size * 0.09);
       if (seen(g.y)) {
         outerGlow(c, g.x * size + half, g.y * size + half, r, blur(BEACON_COLOR, size * 0.3));
@@ -638,14 +684,13 @@ export function createRenderer(Skia: SkiaApi, typeface: SkTypeface | null) {
   }
 
   // things fixed to the screen: danger glow, banner, catchphrase, flash
-  function drawScreen(c: SkCanvas, f: Frame, v: View) {
+  function drawScreen(c: SkCanvas, f: Frame, v: View, frost: boolean) {
     const { s, clock } = f, { w, h, pal } = v, playing = s.status === 'playing';
-    if (inStasis(s)) for (const [x, y, bw, bh] of [[0, 0, w, 10], [0, h - 10, w, 10], [0, 0, 10, h], [w - 10, 0, 10, h]]) box(c, x, y, bw, bh, blur(C.stasis, 18, 0.55));
+    if (frost && inStasis(s)) for (const [x, y, bw, bh] of [[0, 0, w, 10], [0, h - 10, w, 10], [0, 0, 10, h], [w - 10, 0, 10, h]]) box(c, x, y, bw, bh, blur(C.stasis, 18, 0.55));
     const surge = surgeOf(s);
     if (surge > 0.05 && playing) {
       const a = surge * (0.35 + 0.25 * Math.sin(clock * (8 + surge * 10)));
       box(c, -30, h - 56, w + 60, 86, blur(C.spike, 30, a)); // web: 0 0 60px 30px
-      box(c, 0, h - 26, w, 26, fill(C.spike, a));
     }
     if (f.banner) {
       const a = Math.min(1, (2 - f.banner.age) / 0.4), z = 1 + Math.max(0, 0.25 - f.banner.age), bw = Math.min(w - 24, textWidth(f.banner.text, 22, 4) + 28);
@@ -682,19 +727,22 @@ export function createRenderer(Skia: SkiaApi, typeface: SkTypeface | null) {
       const z = slam(age / 0.6, big ? 3.2 : 2.2) * (1 + 0.04 * Math.sin(age * 14));
       c.scale(z, z);
       const fs = hype.level === 3 ? 40 : big ? 46 : 32;
-      text(c, hype.text, 0, 0, fs, '#ffffff', col, fade, w * 0.88, 18);
-      text(c, hype.sub, 0, fs * 0.5 + 18, 15, col, col, fade, w * 0.8, 10);
+      splashText(c, hype.text, 0, fs, '#ffffff', col, fade, w * 0.88, 18);
+      splashText(c, hype.sub, fs * 0.5 + 18, 15, col, col, fade, w * 0.8, 10);
       c.restore();
     }
     if (f.flashA > 0.01) box(c, 0, 0, w, h, fill(f.flashColor, f.flashA));
   }
 
-  return (f: Frame, v: View): SkPicture => record((c) => {
-    box(c, 0, 0, v.w, v.h, fill(C.bg));
+  const into = (c: SkCanvas, f: Frame, v: View, maze = true) => {
+    if (maze) box(c, 0, 0, v.w, v.h, fill(C.bg));
     c.save();
     c.translate(-f.camX, -f.camY);
-    drawBoard(c, f, v);
+    drawBoard(c, f, v, maze);
     c.restore();
-    drawScreen(c, f, v);
-  });
+    drawScreen(c, f, v, maze);
+  };
+  // render(frame, view) gives a picture of the frame; render.into draws it straight onto a canvas,
+  // with or without the things that keep still, which the web keeps apart: the frozen screen's edge and the maze itself, whose strips render.strips gives
+  return Object.assign((f: Frame, v: View): SkPicture => record((c) => into(c, f, v), 0, 0, v.w, v.h), { into, strips: (f: Frame, v: View) => visibleBands(f.s, v, ...rowsSeen(f, v)) });
 }

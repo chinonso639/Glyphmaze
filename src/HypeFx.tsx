@@ -1,9 +1,9 @@
-// Visuals for endless-mode scoring: the racing score counter, combo badge,
-// floating "+points" popups and the big catchphrase splash.
+// Visuals for endless-mode scoring: the racing score counter, the combo badge and the final score.
+// (Floating points and catchphrases are drawn by src/render.ts.)
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { isCalm } from './calm';
-import { COMBO_WINDOW, HYPE_LIFE, Hype, Popup, fmt } from './hype';
+import { COMBO_WINDOW, fmt } from './hype';
 import { C, PALETTES } from './theme';
 
 const GOLD = '#ffd23f';
@@ -38,64 +38,6 @@ export function ComboBadge({ combo, since, clock, accent }: { combo: number; sin
       <Text style={[styles.combo, { color, textShadowColor: color, transform: [{ scale: beat }, { rotate: '-8deg' }] }]}>x{combo}</Text>
       <View style={{ width: 54, height: 4, backgroundColor: '#1d2a38', marginTop: 2 }}>
         <View style={{ width: `${left * 100}%`, height: 4, backgroundColor: color, boxShadow: `0 0 6px ${color}` }} />
-      </View>
-    </View>
-  );
-}
-
-// "+120" floating up from where you landed (drawn inside the scrolling board)
-export function Popups({ popups, clock, size }: { popups: Popup[]; clock: number; size: number }) {
-  return (
-    <>
-      {popups.map((p, i) => {
-        const k = (clock - p.t0) / 0.9;
-        const scale = (p.big ? 1.4 : 1) * slam(k * 3, 2.2);
-        const fs = Math.max(13, size * 0.62);
-        return (
-          <Text
-            key={`pp${i}_${p.t0}`}
-            style={{
-              position: 'absolute', left: (p.x + 0.5) * size - 80, width: 160, top: (p.y - 0.4 - k * 1.6) * size - fs / 2,
-              textAlign: 'center', fontSize: fs, fontWeight: '900', color: '#ffffff', opacity: Math.min(1, (1 - k) * 2.5),
-              textShadowColor: p.color, textShadowRadius: 10, transform: [{ scale }],
-            }}
-          >
-            {p.text}
-          </Text>
-        );
-      })}
-    </>
-  );
-}
-
-// the big catchphrase splash in the middle of the screen
-export function Catchphrase({ hype, clock, accent }: { hype: Hype; clock: number; accent: string }) {
-  const age = clock - hype.t0;
-  const life = HYPE_LIFE[hype.level];
-  const k = age / life;
-  const big = hype.level >= 2;
-  const color = hype.level === 3 ? (isCalm() || Math.floor(clock * 10) % 2 ? GOLD : '#ffffff') : hype.level === 2 ? rainbow(clock) : accent;
-  const scale = slam(age / 0.6, big ? 3.2 : 2.2) * (1 + 0.04 * Math.sin(age * 14));
-  const fade = Math.min(1, age / 0.08, (1 - k) / 0.2);
-  const rise = k > 0.75 ? (k - 0.75) * 4 * -40 : 0;
-  const rot = (big ? -7 : -4) + Math.sin(age * 5) * 2;
-  const ring = Math.min(1, age / 0.5);
-  const fs = hype.level === 3 ? 40 : big ? 46 : 32;
-  return (
-    <View pointerEvents="none" style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center', opacity: fade }]}>
-      {big && !isCalm() && (
-        // spinning sunburst rays
-        <View style={{ position: 'absolute', width: 0, height: 0, alignItems: 'center', justifyContent: 'center', transform: [{ rotate: `${age * 70}deg` }] }}>
-          {Array.from({ length: 12 }, (_, i) => (
-            <View key={i} style={{ position: 'absolute', width: 520, height: 14, backgroundColor: i % 2 ? color : '#ffffff', opacity: 0.16 * (1 - k), transform: [{ rotate: `${i * 15}deg` }] }} />
-          ))}
-        </View>
-      )}
-      {/* shockwave */}
-      <View style={{ position: 'absolute', width: 60 + ring * 420, height: 60 + ring * 420, borderRadius: 400, borderWidth: Math.max(1, 10 * (1 - ring)), borderColor: color, opacity: 1 - ring, boxShadow: `0 0 30px ${color}` }} />
-      <View style={{ alignItems: 'center', transform: [{ translateY: rise }, { rotate: `${rot}deg` }, { scale }] }}>
-        <Text style={[styles.phrase, { fontSize: fs, color: '#ffffff', textShadowColor: color, textShadowRadius: 18 }]}>{hype.text}</Text>
-        <Text style={[styles.phraseSub, { color, textShadowColor: color }]}>{hype.sub}</Text>
       </View>
     </View>
   );

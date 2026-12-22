@@ -1,14 +1,14 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, BackHandler, Platform, Pressable, Share, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Award, Totals, NO_TOTALS, addRun, dailySeed, newAwards } from './awards';
-import { Beacon, Berry, LaserBeam, Star, Stasis } from './Board';
+import { Beacon, Berry, LaserBeam, Star, Stasis } from './Art';
 import { isCalm } from './calm';
 import { Cause, DIRS, Dir, FLOOD_START, PIT_HEAL, inStasis, laserState, stasisLeft, GameState, burstWarning, bursting, isPad, isWall, MAX_FRAME, SERPENT_WAKE, guideLeft, guiding, moverPos, parseLevel, shieldLeft, shielded, step, swipe } from './engine';
 import { Stop, guideRoute } from './guide';
 import { World, WORLD_W, chunkOfRow, chunkTop, growWorld, newWorld } from './endless';
 import { BOLT_FADE, Bolt, Card, FX_LIFE, Frame, Fx, surgeOf } from './frame';
-import GameBoard, { BoardHandle, DRAWS_DIRECTLY } from './GameBoard';
+import GameBoard, { BoardHandle } from './GameBoard';
 import { BEACON_COLOR, FRUIT_COLOR, Score, fmt, newScore, updateScore } from './hype';
 import { ComboBadge, FinalScore, ScoreCounter } from './HypeFx';
 import { LEVELS } from './levels';
@@ -516,12 +516,10 @@ export default function GameScreen(props: Props) {
       }
       if (r.phase === 'revive' && now - r.reviveAt > REVIVE_WAIT) finish(r);
       const f = snapshot(r);
-      if (DRAWS_DIRECTLY) {
-        board.current?.draw(f, r.world ? paletteFor(r.zone) : pal, r.size, r.view);
-        // the rest of the screen is React: refresh it less often, or at once when a run starts or ends
-        const due = now - hudAt >= HUD_EVERY || now < hudAt || hudRun !== s || hudStatus !== s.status || r.card !== null;
-        if (due) { hudAt = now; hudRun = s; hudStatus = s.status; setFrame(f); }
-      } else setFrame(f);
+      board.current?.draw(f, r.world ? paletteFor(r.zone) : pal, r.size, r.view);
+      // the rest of the screen is React: refresh it less often, or at once when a run starts or ends
+      const due = now - hudAt >= HUD_EVERY || now < hudAt || hudRun !== s || hudStatus !== s.status || r.card !== null;
+      if (due) { hudAt = now; hudRun = s; hudStatus = s.status; setFrame(f); }
       raf = requestAnimationFrame(loop);
     };
     raf = requestAnimationFrame(loop);
@@ -649,7 +647,7 @@ export default function GameScreen(props: Props) {
         }}
       >
         <GameBoard ref={board} frame={frame} size={size} pal={pal} />
-        {bars.map((b, i) => <PowerBar key={b.label} {...b} clock={frame.clock} row={i} />)}
+        {bars.map((b, i) => <PowerBar key={b.label} {...b} left={Math.ceil(b.left * 10) / 10} blink={b.left < 2 && Math.floor(frame.clock * 8) % 2 === 0} row={i} />)}
         {en?.flood && status === 'playing' && <FloodMeter left={en.flood.goal - height} />}
         {ui.count > 0 && !ui.paused && <View style={styles.cardWrap} pointerEvents="none"><Text style={[styles.count, { textShadowColor: pal.edge }]}>{ui.count}</Text></View>}
         {tip && <Tip text={ui.tip!.i === 0 ? `SWIPE ${ui.tip!.dir} TO SLIDE` : tip.text} sub={tip.sub} way={ui.tip!.i === 0 ? ui.tip!.dir : null} clock={frame.clock} accent={pal.edge} />}
@@ -772,9 +770,8 @@ export default function GameScreen(props: Props) {
 }
 
 // a power-up's countdown at the bottom of the maze; blinks in the last two seconds
-function PowerBar({ label, left, total, color, clock, row }: { label: string; left: number; total: number; color: string; clock: number; row: number }) {
-  const ending = left < 2;
-  const blink = ending && Math.floor(clock * 8) % 2 === 0;
+// (memo: it only needs redrawing when the tenths of a second change)
+const PowerBar = memo(function PowerBar({ label, left, total, color, blink, row }: { label: string; left: number; total: number; color: string; blink: boolean; row: number }) {
   return (
     <View style={[styles.shieldRow, { bottom: 10 + row * 38 }]} pointerEvents="none">
       <Text style={[styles.shieldText, { opacity: blink ? 0.35 : 1, textShadowColor: color }]}>{label} {left.toFixed(1)}</Text>
@@ -783,7 +780,7 @@ function PowerBar({ label, left, total, color, clock, row }: { label: string; le
       </View>
     </View>
   );
-}
+});
 
 // metres left to climb out of a flood
 function FloodMeter({ left }: { left: number }) {

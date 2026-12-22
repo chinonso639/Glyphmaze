@@ -10,7 +10,6 @@ import { createRenderer } from './render';
 import type { Palette } from './theme';
 
 export type { BoardHandle } from './GameBoard';
-export const DRAWS_DIRECTLY = true;
 
 // installed by Skia's native module when it loads
 declare const SkiaViewApi: { setJsiProperty: (viewId: number, name: 'picture', value: SkPicture) => void };

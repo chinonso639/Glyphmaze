@@ -3,7 +3,7 @@
 import React, { memo, useEffect, useState } from 'react';
 import { Animated, Easing, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Star } from './Board';
+import { Star } from './Art';
 import { BANK } from './chunkbank';
 import { CHUNK_H, WORLD_W } from './chunkspec';
 import { Settings, Toggle } from './GameScreen';

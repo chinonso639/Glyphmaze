@@ -174,6 +174,12 @@ for (let seed = 1; seed <= 6; seed++) {
   console.log(`beacon trail: ${route.length - 1} slides, up ${s.player.y - route[route.length - 1].y} rows`);
   save('beacon', createRenderer(Skia, typeface)(frameOf(s, size, 4, 9, { guide: route }), { w: W, h: H, size, pal: paletteFor(1), rock: true }));
 }
+// eating a power-up: the catchphrase splash
+{
+  const w = newWorld(5), s = w.s, sc = newScore(0);
+  sc.hype = { text: 'UNTOUCHABLE!', sub: '10 SECONDS OF POWER', level: 2, t0: 4 };
+  save('splash', createRenderer(Skia, typeface)(frameOf(s, size, 4.6, 9, { score: sc }), { w: W, h: H, size, pal: paletteFor(1), rock: true }));
+}
 // every normal stage too, so they still work when they come back
 for (let i = 0; i < LEVELS.length; i++) {
   const s = parseLevel(LEVELS[i]), sz = Math.floor(W / 9), pic = createRenderer(Skia, typeface)(frameOf(s, sz, 1, 1), { w: W, h: H, size: sz, pal: paletteFor(i), rock: false });

@@ -49,7 +49,8 @@ On web you can also use the arrow keys or WASD, and press R to restart.
 | `src/engine.ts` | Game rules: sliding, pickups, hazards, drones (no React) |
 | `src/levels.ts` | The 10 stages as ASCII maps (legend at the top) |
 | `src/GameBoard.native.tsx`, `src/render.ts` | Phones: draw the whole board on one Skia canvas |
-| `src/GameBoard.tsx`, `src/Board.tsx` | Web: draw the board with views |
+| `src/GameBoard.tsx`, `src/canvas2d.ts` | Web: the same renderer on browser canvases |
+| `src/Art.tsx` | Small pictures for the shop, menu and cards |
 | `src/frame.ts` | What one frame holds, shared by both renderers |
 | `src/GameScreen.tsx` | Game loop, swipe and keyboard input, HUD, win/lose panels |
 | `src/MenuScreen.tsx` | Title and stage select |
@@ -67,7 +68,7 @@ npm run bot -- 30 0.35    # 30 runs by a bot with 0.35 s reactions: how high it 
 ```
 
 `scripts/render-check.ts` draws the phone version to PNGs, and `scripts/web-check.cjs` plays the web
-build in a browser and photographs every screen. `scripts/make-icons.cjs` and `scripts/make-sounds.mjs`
+build in a browser and photographs every screen. `scripts/perf-check.cjs` measures the work per frame with each power-up. `scripts/make-icons.cjs` and `scripts/make-sounds.mjs`
 draw the icons and synthesize the sounds.
 
 ## Adding levels

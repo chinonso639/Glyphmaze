@@ -4,7 +4,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Progress } from './storage';
 import { SKINS, Skin, skinLook } from './skins';
-import { Beacon, Berry, Stasis } from './Board';
+import { Beacon, Berry, Stasis } from './Art';
 import { BEACON_COLOR, FRUIT_COLOR } from './hype';
 import { UPGRADES, UpgradeId, durationAt, levelOf, maxLevel, nextCost } from './upgrades';
 import { C } from './theme';

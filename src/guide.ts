@@ -10,8 +10,12 @@ const BELOW = 6; // how far below you the route may dip on its way up
 
 // every cell the trail passes through, in order, with the way it's heading there
 export type TrailCell = { x: number; y: number; dx: number; dy: number; i: number };
+const cellsOf = new WeakMap<Stop[], TrailCell[]>(); // worked out once per route, not every frame
 export function trailCells(route: Stop[]): TrailCell[] {
+  const known = cellsOf.get(route);
+  if (known) return known;
   const out: TrailCell[] = [];
+  cellsOf.set(route, out);
   for (let j = 1; j < route.length; j++) {
     const a = route[j - 1], b = route[j];
     if (b.via) { for (const c of b.via) out.push({ ...c, i: out.length }); continue; }
@@ -23,8 +27,10 @@ export function trailCells(route: Stop[]): TrailCell[] {
   }
   return out;
 }
-// how bright trail cell i is now: a pulse of light runs along the trail toward the goal
-export const trailGlow = (i: number, clock: number) => 0.35 + 0.65 * Math.max(0, Math.sin(clock * 7 - i * 0.55)) ** 2;
+// how bright trail cell i is now: a pulse of light runs along the trail toward the goal.
+// Cells TRAIL_PHASES apart always look the same, so they can be drawn together.
+export const TRAIL_PHASES = 12;
+export const trailGlow = (i: number, clock: number) => 0.35 + 0.65 * Math.max(0, Math.sin(clock * 7 - (i * 2 * Math.PI) / TRAIL_PHASES)) ** 2;
 
 export function guideRoute(s: GameState, top: number): Stop[] {
   const start = { x: s.player.x, y: s.player.y };
@@ -32,10 +38,11 @@ export function guideRoute(s: GameState, top: number): Stop[] {
   // search over (stop, crumbling tiles already crossed): a tile you've crossed is gone, so a route may not cross it twice
   const bits = new Map<number, number>();
   const bitOf = (k: number) => { let b = bits.get(k); if (b === undefined) { b = bits.size % 30; bits.set(k, b); } return 1 << b; };
-  type Node = Stop & { m: number; prev: number };
+  type Node = { x: number; y: number; m: number; prev: number; d: { dx: number; dy: number } };
   const viaOf = (r: ReturnType<typeof slideCells>, d0: { dx: number; dy: number }) => { let d = d0; return r.cells.map((c, i) => { const prev = i ? r.cells[i - 1] : null; if (prev) { d = { dx: Math.sign(c.x - prev.x), dy: Math.sign(c.y - prev.y) }; } return { x: c.x, y: c.y, dx: d.dx, dy: d.dy }; }); };
-  const nodes: Node[] = [{ ...start, m: 0, prev: -1 }];
-  const seen = new Set<string>([`${key(start.x, start.y)}|0`]);
+  const nodes: Node[] = [{ ...start, m: 0, prev: -1, d: DIRS.up }];
+  // per stop, the crossed-tile sets it was reached with: arriving again with the same tiles gone, or more, is never better
+  const seen = new Map<number, number[]>([[key(start.x, start.y), [0]]]);
   let best = 0;
   const safe = shielded(s);
   for (let i = 0; i < nodes.length && nodes.length < 6000; i++) {
@@ -58,14 +65,17 @@ export function guideRoute(s: GameState, top: number): Stop[] {
       const t = s.tiles[y][x];
       if (t === 'pulse' && !safe) continue;
       if ((t === 'crumble' || t === 'pit') && !safe) continue; // you can't stop on floor that is falling away
-      const id = `${key(x, y)}|${m}`;
-      if (seen.has(id)) continue;
-      seen.add(id);
-      nodes.push({ x, y, m, prev: i, via: viaOf(r, { dx, dy }) });
+      const id = key(x, y), had = seen.get(id);
+      if (had?.some((h) => (h & m) === h)) continue;
+      if (had) had.push(m); else seen.set(id, [m]);
+      nodes.push({ x, y, m, prev: i, d: DIRS_BY[`${dx},${dy}`] });
       if (y < nodes[best].y) best = nodes.length - 1; // breadth-first: the first time a height is reached is the fewest slides
     }
   }
   const route: Stop[] = [];
-  for (let n = best; n !== -1; n = nodes[n].prev) route.push({ x: nodes[n].x, y: nodes[n].y, via: nodes[n].via });
+  for (let n = best; n !== -1; n = nodes[n].prev) {
+    const { x, y, prev, d } = nodes[n];
+    route.push(prev < 0 ? { x, y } : { x, y, via: viaOf(slideCells(s, nodes[prev].x, nodes[prev].y, d), d) });
+  }
   return route.reverse();
 }
