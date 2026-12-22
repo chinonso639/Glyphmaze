@@ -1,13 +1,27 @@
 # Glyph Dash
 
-An original swipe-to-slide maze game built with Expo (React Native).
-Swipe to slide your glyph until it hits a wall. Grab dots and stars, dodge
-spikes, pulse spikes and drones, and reach the portal.
+A swipe-to-slide endless climber built with Expo (React Native). Swipe and your
+glyph slides until it hits a wall. Climb a maze that never ends while the Surge,
+an electric serpent, follows your trail.
 
-Stages 11–20 are larger and add **spike cubes**: steel blocks you can stop
-against to get through open areas, but if you rest beside one for too long
-(the stage's `lean` limit, 1.6s in stage 11 down to about 1s in stage 20) it
-fires spikes into all four neighbouring tiles.
+**What you meet on the way up**
+
+| From about | |
+| --- | --- |
+| 0 m | dots, coins, spikes, spike cubes, the Surge; it sprints every 100 m |
+| 40 m | drones, wisps, pulse spikes, Volt Berries (immortal) and Path Beacons (show the way) |
+| 90 m | crumbling floor: falls after you cross it, grows back after 6 s |
+| 115 m | Stasis Cells: freeze the Surge, drones, wisps, lasers and floods |
+| 140 m | the first gold rush zone |
+| 200 m | bounce pads |
+| 250, 500, 1000 m, then every 500 | Surge Flood: outclimb it for 45 m to win coins |
+| 300 m | wall lasers |
+| 370 m | blackout zones |
+| 735 m | every zone has a twist: wisp swarm, frenzy, laser storm, gold rush, mixes of them |
+
+There is also a Daily Climb (the same maze for everyone that day), daily missions,
+lifetime awards, a coin shop, and a "less flashing" setting. The 20 hand-made stages
+still exist but are hidden: set `SHOW_STAGES` in `src/MenuScreen.tsx`.
 
 ## Run it
 
@@ -40,6 +54,21 @@ On web you can also use the arrow keys or WASD, and press R to restart.
 | `src/GameScreen.tsx` | Game loop, swipe and keyboard input, HUD, win/lose panels |
 | `src/MenuScreen.tsx` | Title and stage select |
 | `src/storage.ts` | Saves progress with AsyncStorage |
+
+## Changing the endless maze
+
+`src/chunkbank.ts` is generated. After changing `src/chunkspec.ts`, `scripts/chunkgen.ts` or
+`src/analyse.ts`, rebuild it and check everything:
+
+```bash
+node --import ./scripts/ts-resolve.mjs --experimental-strip-types scripts/gen-chunks.ts   # about 45 s on 4 cores
+npm test                  # game rules, and every chunk: winnable, no traps, no dead ends, no unfair hazards
+npm run bot -- 30 0.35    # 30 runs by a bot with 0.35 s reactions: how high it gets and what kills it
+```
+
+`scripts/render-check.ts` draws the phone version to PNGs, and `scripts/web-check.cjs` plays the web
+build in a browser and photographs every screen. `scripts/make-icons.cjs` and `scripts/make-sounds.mjs`
+draw the icons and synthesize the sounds.
 
 ## Adding levels
 

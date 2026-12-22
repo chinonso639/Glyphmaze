@@ -2,11 +2,12 @@
 // floating "+points" popups and the big catchphrase splash.
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import { isCalm } from './calm';
 import { COMBO_WINDOW, HYPE_LIFE, Hype, Popup, fmt } from './hype';
 import { C, PALETTES } from './theme';
 
 const GOLD = '#ffd23f';
-const rainbow = (clock: number, speed = 12) => PALETTES[Math.floor(clock * speed) % PALETTES.length].edge;
+const rainbow = (clock: number, speed = 12) => PALETTES[Math.floor(clock * (isCalm() ? 1.5 : speed)) % PALETTES.length].edge;
 
 // elastic "slam in": starts big, overshoots, settles at 1
 function slam(t: number, from: number) {
@@ -16,7 +17,7 @@ function slam(t: number, from: number) {
 
 export function ScoreCounter({ shown, popAge, beaten, accent, clock, height }: { shown: number; popAge: number; beaten: boolean; accent: string; clock: number; height: number }) {
   const pop = 1 + 0.32 * Math.exp(-popAge * 11);
-  const color = beaten ? (Math.floor(clock * 6) % 2 ? GOLD : '#fff3b0') : '#ffffff';
+  const color = beaten ? (!isCalm() && Math.floor(clock * 6) % 2 ? GOLD : '#fff3b0') : '#ffffff';
   const glow = beaten ? GOLD : accent;
   return (
     <View style={{ alignItems: 'center' }}>
@@ -73,7 +74,7 @@ export function Catchphrase({ hype, clock, accent }: { hype: Hype; clock: number
   const life = HYPE_LIFE[hype.level];
   const k = age / life;
   const big = hype.level >= 2;
-  const color = hype.level === 3 ? (Math.floor(clock * 10) % 2 ? GOLD : '#ffffff') : hype.level === 2 ? rainbow(clock) : accent;
+  const color = hype.level === 3 ? (isCalm() || Math.floor(clock * 10) % 2 ? GOLD : '#ffffff') : hype.level === 2 ? rainbow(clock) : accent;
   const scale = slam(age / 0.6, big ? 3.2 : 2.2) * (1 + 0.04 * Math.sin(age * 14));
   const fade = Math.min(1, age / 0.08, (1 - k) / 0.2);
   const rise = k > 0.75 ? (k - 0.75) * 4 * -40 : 0;
@@ -82,7 +83,7 @@ export function Catchphrase({ hype, clock, accent }: { hype: Hype; clock: number
   const fs = hype.level === 3 ? 40 : big ? 46 : 32;
   return (
     <View pointerEvents="none" style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center', opacity: fade }]}>
-      {big && (
+      {big && !isCalm() && (
         // spinning sunburst rays
         <View style={{ position: 'absolute', width: 0, height: 0, alignItems: 'center', justifyContent: 'center', transform: [{ rotate: `${age * 70}deg` }] }}>
           {Array.from({ length: 12 }, (_, i) => (
@@ -105,7 +106,7 @@ export function FinalScore({ score, age, isBest, clock }: { score: number; age: 
   const t = Math.min(1, age / 1.3);
   const shown = score * (1 - Math.pow(1 - t, 3));
   const landed = t >= 1;
-  const color = isBest && landed ? (Math.floor(clock * 8) % 2 ? GOLD : '#ffffff') : '#ffffff';
+  const color = isBest && landed ? (isCalm() || Math.floor(clock * 8) % 2 ? GOLD : '#ffffff') : '#ffffff';
   const s = landed ? slam((age - 1.3) / 0.5, 1.5) : 1 + 0.05 * Math.sin(age * 40);
   return (
     <View style={{ alignItems: 'center', marginVertical: 6 }}>

@@ -15,12 +15,14 @@ const SOURCES = {
   unshield: require('../assets/sounds/unshield.wav'),
   reveal: require('../assets/sounds/reveal.wav'),
   surge: require('../assets/sounds/surge.wav'),
+  laser: require('../assets/sounds/laser.wav'),
+  freeze: require('../assets/sounds/freeze.wav'),
   pad: require('../assets/sounds/pad.wav'),
   crumble: require('../assets/sounds/crumble.wav'),
 };
 export type SoundName = keyof typeof SOURCES;
 
-const VOLUME: Partial<Record<SoundName, number>> = { dot: 0.5, zap: 0.8 };
+const VOLUME: Partial<Record<SoundName, number>> = { dot: 0.5, laser: 0.6, zap: 0.8 };
 const POOL = 3; // a few players per sound so rapid repeats can overlap
 let pools: Partial<Record<SoundName, { players: AudioPlayer[]; next: number }>> = {};
 let muted = false;

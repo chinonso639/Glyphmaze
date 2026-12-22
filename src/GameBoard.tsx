@@ -3,6 +3,7 @@
 import React, { Ref } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import Board from './Board';
+import { inStasis } from './engine';
 import { Frame, surgeOf } from './frame';
 import { Catchphrase, Popups } from './HypeFx';
 import { C, Palette } from './theme';
@@ -30,9 +31,10 @@ export default function GameBoard({ frame, size, pal }: Props) {
   return (
     <>
       <View style={[{ position: 'absolute', left: 0, top: 0, transform: [{ translateX: -frame.camX }, { translateY: -frame.camY }] }, GPU_LAYER]}>
-        <Board s={s} size={size} pal={pal} clock={frame.clock} fx={frame.fx} bolt={frame.bolt} seed={frame.seed} rows={rows} rock={!!en} tilesVersion={frame.tilesVersion} guide={frame.guide} skin={frame.skin} dark={frame.dark} />
+        <Board s={s} size={size} pal={pal} clock={frame.clock} fx={frame.fx} bolt={frame.bolt} seed={frame.seed} rows={rows} rock={!!en} tilesVersion={frame.tilesVersion} guide={frame.guide} skin={frame.skin} dark={frame.dark} best={frame.best} />
         {sc && <Popups popups={sc.popups} clock={frame.clock} size={size} />}
       </View>
+      {inStasis(s) && <View pointerEvents="none" style={[StyleSheet.absoluteFill, { boxShadow: `inset 0 0 70px 14px ${C.stasis}`, opacity: 0.5 }]} />}
       {surge > 0.05 && status === 'playing' && (
         // red glow rising from the bottom edge as the serpent closes in
         <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 26, backgroundColor: C.spike, opacity: surge * (0.35 + 0.25 * Math.sin(frame.clock * (8 + surge * 10))), boxShadow: `0 0 60px 30px ${C.spike}` }} />

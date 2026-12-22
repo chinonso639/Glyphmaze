@@ -5,7 +5,7 @@
 // Run: node --import ./scripts/ts-resolve.mjs --experimental-strip-types scripts/endless-bot.ts [runs] [react]
 import { newWorld, growWorld, chunkOfRow } from '../src/endless.ts';
 import { newScore, updateScore } from '../src/hype.ts';
-import { step, swipe, isWall, slideCells, DIRS, type GameState, type Dir } from '../src/engine.ts';
+import { step, swipe, isWall, inBeam, laserState, slideCells, DIRS, type GameState, type Dir } from '../src/engine.ts';
 
 const DT = 1 / 60;
 const runs = Number(process.argv[2] ?? 6), REACT = Number(process.argv[3] ?? 0.35), LIMIT = 400;
@@ -65,15 +65,16 @@ function run(seed: number) {
       swipe(c, dir);
       if (!c.player.dir) return false;
       for (let n = 0; n < 300 && c.player.dir && c.status === 'playing'; n++) step(c, DT);
-      adv(c, 0.3);
+      adv(c, REACT + 0.2);
       return c.status === 'playing';
     };
+    const inLine = () => s.lasers.some((l) => inBeam(l, s.player.x, s.player.y) && laserState(s, l) > 0);
     const byCube = () => s.cubes.some((c) => Math.abs(c.x - s.player.x) + Math.abs(c.y - s.player.y) === 1);
     // wait (in small steps) until swiping now, and standing 0.3s at the landing, is safe;
     // beside a spike cube don't wait: take any other safe way out instead
     for (let waited = 0; waited < 4 && s.status === 'playing'; waited += 0.1) {
       if (safeNow(d)) break;
-      if (byCube()) { const alt = Object.values(DIRS).find(safeNow); if (alt) { d = alt; break; } }
+      if (byCube() || inLine()) { const alt = Object.values(DIRS).find(safeNow); if (alt) { d = alt; break; } }
       adv(s, 0.1);
     }
     if (process.env.TRACE) log.push(`t=${s.time.toFixed(1)} at ${s.player.x},${s.player.y} gap=${(s.endless!.path.length - 1 - s.endless!.serpent.h).toFixed(1)} go ${d.dx},${d.dy}`);
@@ -90,7 +91,7 @@ function run(seed: number) {
       s.player.x === x && s.player.y === y ? '@' : s.enemies.some((n) => n.x === x && n.y === y) ? 'D' : t === 'wall' ? '#' : t === 'cube' ? 'B' : t === 'spike' ? '^' : t === 'pulse' ? 'x' : ' ').join('') + ' ' + y);
   }
   const e = s.endless!;
-  let why = e.killer ?? '';
+  let why: string = s.cause ?? '';
   if (s.status === 'dead' && !why) {
     const t = s.tiles[s.player.y][s.player.x];
     const cube = s.cubes.some((c) => Math.abs(c.x - s.player.x) + Math.abs(c.y - s.player.y) === 1 && s.time - c.firedAt < 1.3);

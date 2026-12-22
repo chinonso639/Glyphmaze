@@ -8,12 +8,16 @@
 // chunk's start cell. In each chunk's own map that opening is the exit 'E'.
 import { BANK } from './chunkbank';
 import { CHUNK_H, LAST_TIER, WORLD_W, breatherTier, chunkSpec, isBreather, mirrorRow } from './chunkspec';
-import { BURST_EVERY, DIRS, type GameState, SERPENT_START, SERPENT_WAKE, type Tile, type Pickup, ENEMY_SPEED, parseLevel } from './engine';
+import { BURST_EVERY, DIRS, type GameState, SERPENT_START, SERPENT_WAKE, LASER_DIR, makeLaser, type Tile, type Pickup, ENEMY_SPEED, parseLevel } from './engine';
+
+import { ZONE_CHUNKS, modsOf } from './zones';
 
 export { WORLD_W };
 export const MAX_CHUNKS = 120;
 export const FRUIT_CHANCE = 0.4; // share of chunks (after the first) with a Volt Berry
 export const BEACON_CHANCE = 0.3; // share of chunks (from the third) with a Path Beacon
+export const STASIS_CHANCE = 0.22; // share of chunks (from the sixth) with a Stasis Cell
+export const GOLD_COINS = 0.16; // share of dots that are coins in a gold rush
 export const WORLD_ROWS = CHUNK_H + (MAX_CHUNKS - 1) * (CHUNK_H - 1);
 
 function mulberry(seed: number) {
@@ -39,7 +43,7 @@ export function newWorld(seed: number): World {
     cols: W, rows: H,
     tiles: Array.from({ length: H }, () => Array<Tile>(W).fill('wall')),
     pickups: Array.from({ length: H }, () => Array<Pickup | null>(W).fill(null)),
-    enemies: [], cubes: [], totalDots: 0,
+    enemies: [], cubes: [], lasers: [], totalDots: 0,
   };
   const sx = 2 + Math.floor(mulberry(seed)() * (W - 4));
   const w: World = { s, chunks: 0, nextSx: sx, seed, last: '' };
@@ -49,6 +53,7 @@ export function newWorld(seed: number): World {
   s.endless = {
     path: [{ x: sx, y: startY }], serpent: { h: SERPENT_START, wake: SERPENT_WAKE },
     wisps: [], nextWisp: 0, startY, height: 0, wispSeed: seed % 1000, burstNext: BURST_EVERY, burstStart: -9, burstUntil: -9,
+    mods: {}, flood: null, nextFlood: 250, floods: 0, bonus: 0,
   };
   return w;
 }
@@ -86,7 +91,7 @@ function addChunk(w: World) {
       let tile: Tile = 'floor';
       let pick: Pickup | null = null;
       switch (ch) {
-        case '#': tile = 'wall'; break;
+        case '#': case '>': case '<': case 'V': tile = 'wall'; break;
         case '.': pick = 'dot'; s.totalDots++; break;
         case 'c': pick = 'coin'; break;
         case '^': tile = 'spike'; break;
@@ -104,6 +109,10 @@ function addChunk(w: World) {
       s.tiles[y][x] = tile;
       s.pickups[y][x] = pick;
     }
+  }
+  for (let r = 0; r < CHUNK_H - 1; r++) for (let x = 0; x < WORLD_W; x++) {
+    const d = LASER_DIR[map[r][x]];
+    if (d) s.lasers.push(makeLaser(s, x, top + r, d));
   }
   // a Volt Berry in some chunks, on one of the dots (dots are only ever where you can get to)
   const R = mulberry(w.seed * 31 + k * 977);
@@ -127,6 +136,18 @@ function addChunk(w: World) {
       s.totalDots--;
     }
   }
+  if (k >= 5 && R() < STASIS_CHANCE) {
+    const spots: [number, number][] = [];
+    for (let y = top; y < top + CHUNK_H - 1; y++) for (let x = 0; x < WORLD_W; x++) if (s.pickups[y][x] === 'dot') spots.push([x, y]);
+    if (spots.length) {
+      const [x, y] = spots[Math.floor(R() * spots.length)];
+      s.pickups[y][x] = 'stasis';
+      s.totalDots--;
+    }
+  }
+  if (modsOf(Math.floor(k / ZONE_CHUNKS)).gold) {
+    for (let y = top; y < top + CHUNK_H - 1; y++) for (let x = 0; x < WORLD_W; x++) if (s.pickups[y][x] === 'dot' && R() < GOLD_COINS) { s.pickups[y][x] = 'coin'; s.totalDots--; }
+  }
   w.chunks++;
   s.pickupVersion++;
 }
@@ -138,10 +159,13 @@ const AHEAD = 2; // chunks of maze kept ready above the player
 export function growWorld(w: World) {
   let grew = false;
   while (w.chunks < MAX_CHUNKS && chunkOfRow(w.s.player.y) + AHEAD >= w.chunks) { addChunk(w); grew = true; }
+  if (w.s.endless) w.s.endless.mods = modsOf(Math.floor(chunkOfRow(w.s.player.y) / ZONE_CHUNKS));
   if (grew) {
     // forget hazards far below: the serpent is down there anyway
     const cut = w.s.player.y + CHUNK_H * 2;
     w.s.enemies = w.s.enemies.filter((e) => e.y < cut);
+    w.s.lasers = w.s.lasers.filter((l) => l.y < cut);
+    w.s.cubes = w.s.cubes.filter((c) => c.y < cut);
   }
   return grew;
 }

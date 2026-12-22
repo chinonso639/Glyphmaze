@@ -12,6 +12,8 @@ export const C = {
   spike: '#ff3b5c',
   pulseOff: '#3a1a24',
   exit: '#7cffb2',
+  stasis: '#a8f0ff',
+  laser: '#ff4d2e',
   text: '#e8f6ff',
   dim: '#5d7a8c',
   panel: '#05080d',

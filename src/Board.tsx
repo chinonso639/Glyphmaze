@@ -1,16 +1,17 @@
 import React, { memo } from 'react';
-import { Platform, StyleSheet, View } from 'react-native';
-import { PAD_DIR, crumbleProgress, GameState, Tile, Pickup, moverPos, pulseLit, PULSE_PERIOD, Cube, cubeFiring, CUBE_FIRE, Endless, pathPos, SERPENT_LEN, SERPENT_BITE, wispAlpha, shielded, shieldLeft, guideLeft } from './engine';
+import { Platform, StyleSheet, Text, View } from 'react-native';
+import { PAD_DIR, laserState, inStasis, type Laser, crumbleProgress, GameState, Tile, Pickup, moverPos, pulseLit, PULSE_PERIOD, Cube, cubeFiring, CUBE_FIRE, Endless, pathPos, SERPENT_LEN, SERPENT_BITE, wispAlpha, shielded, shieldLeft, guideLeft } from './engine';
 import { BEACON_COLOR, FRUIT_COLOR } from './hype';
 import { type Stop, trailCells, trailGlow } from './guide';
 import { SKINS, type Skin, skinLook } from './skins';
+import { isCalm } from './calm';
 import { BOLT_FADE, Bolt, FX_LIFE, Fx, hash } from './frame';
 import { AURA, C, Palette } from './theme';
 import { DARK_ALPHA, DARK_INNER, DARK_OUTER } from './zones';
 
 // rows: only draw this band of rows (the endless maze is far too tall to draw whole).
 // rock: give solid rock a faint fill instead of pure black.
-type Props = { s: GameState; size: number; pal: Palette; clock: number; fx: Fx[]; bolt: Bolt | null; seed: number; rows?: [number, number]; rock?: boolean; tilesVersion?: number; guide?: Stop[] | null; skin?: Skin; dark?: number };
+type Props = { s: GameState; size: number; pal: Palette; clock: number; fx: Fx[]; bolt: Bolt | null; seed: number; rows?: [number, number]; rock?: boolean; tilesVersion?: number; guide?: Stop[] | null; skin?: Skin; dark?: number; best?: { y: number; h: number } | null };
 
 // Small seeded RNG so rendering stays pure: same frame seed -> same crackle.
 function makeRng(seed: number) {
@@ -208,6 +209,8 @@ const Pickups = memo(function Pickups({ pickups, size, pal, y0, y1 }: { pickups:
         out.push(<Beacon key={`${x},${y}`} cx={cx} cy={cy} size={size} />);
       } else if (p === 'fruit') {
         out.push(<Berry key={`${x},${y}`} cx={cx} cy={cy} size={size} />);
+      } else if (p === 'stasis') {
+        out.push(<Stasis key={`${x},${y}`} cx={cx} cy={cy} size={size} />);
       } else {
         out.push(<Star key={`${x},${y}`} cx={cx} cy={cy} size={size * 0.7} glow />);
       }
@@ -222,6 +225,44 @@ export function Beacon({ cx, cy, size }: { cx: number; cy: number; size: number 
   return (
     <View style={{ position: 'absolute', left: cx - d / 2, top: cy - d / 2, width: d, height: d, borderRadius: d, backgroundColor: BEACON_COLOR, borderWidth: Math.max(1.5, size * 0.05), borderColor: '#ffffff', boxShadow: `0 0 ${size * 0.8}px ${BEACON_COLOR}`, alignItems: 'center', justifyContent: 'center' }}>
       <View style={{ width: c, height: c, borderTopWidth: w, borderLeftWidth: w, borderColor: '#3a2a00', transform: [{ translateY: c * 0.22 }, { rotate: '45deg' }] }} />
+    </View>
+  );
+}
+
+// the Stasis Cell: an ice crystal
+export function Stasis({ cx, cy, size }: { cx: number; cy: number; size: number }) {
+  const d = size * 0.54, i = d * 0.42;
+  return (
+    <View style={{ position: 'absolute', left: cx - d / 2, top: cy - d / 2, width: d, height: d, backgroundColor: C.stasis, borderWidth: Math.max(1.5, size * 0.05), borderColor: '#ffffff', boxShadow: `0 0 ${size * 0.8}px ${C.stasis}`, transform: [{ rotate: '45deg' }], alignItems: 'center', justifyContent: 'center' }}>
+      <View style={{ width: i, height: i, backgroundColor: '#1a7fa8' }} />
+    </View>
+  );
+}
+
+// a wall laser: its emitter, and the beam (a faint line, then charging, then firing)
+export function LaserBeam({ l, st, size, jolt }: { l: Laser; st: number; size: number; jolt: number }) {
+  const firing = st === 2, h = firing ? size * (0.34 + 0.12 * jolt) : Math.max(1, size * (0.04 + 0.08 * st));
+  const x0 = (l.x + 0.5) * size, y0 = (l.y + 0.5) * size, len = (l.len + 0.5) * size, e = size * 0.5;
+  const deg = l.dx > 0 ? 0 : l.dx < 0 ? 180 : 90;
+  return (
+    <View style={{ position: 'absolute', left: x0, top: y0, width: 0, height: 0, transform: [{ rotate: `${deg}deg` }] }}>
+      <View style={{ position: 'absolute', left: 0, top: -h / 2, width: len, height: h, backgroundColor: firing ? '#ffffff' : C.laser, opacity: firing ? 1 : st > 0 ? 0.35 + 0.5 * st * (jolt > 0.4 ? 1 : 0.5) : 0.22, boxShadow: st > 0 ? `0 0 ${size * (firing ? 0.7 : 0.3)}px ${firing ? size * 0.12 : 0}px ${C.laser}` : undefined }} />
+      <View style={{ position: 'absolute', left: -e / 2 + size * 0.15, top: -e / 2, width: e, height: e, borderRadius: size * 0.1, backgroundColor: '#2a0d08', borderWidth: Math.max(1.5, size * 0.07), borderColor: st > 0 ? '#ffffff' : C.laser, boxShadow: `0 0 ${size * (0.2 + 0.3 * Math.min(1, st))}px ${C.laser}` }} />
+    </View>
+  );
+}
+
+// the flood: the Surge filling the maze from below
+function Flood({ y, cols, rows, size, clock, frozen }: { y: number; cols: number; rows: number; size: number; clock: number; frozen: boolean }) {
+  const col = frozen ? C.stasis : SERPENT, top = y * size;
+  return (
+    <View style={{ position: 'absolute', left: -size * 4, width: (cols + 8) * size, top }}>
+      <View style={{ position: 'absolute', left: 0, right: 0, top: size * 0.3, height: Math.min(rows - y, 40) * size, backgroundColor: col, opacity: 0.42 }} />
+      <View style={{ position: 'absolute', left: 0, right: 0, top: size * 0.3, height: Math.max(2, size * 0.16), backgroundColor: '#ffffff', boxShadow: `0 0 ${size * 1.2}px ${size * 0.4}px ${col}` }} />
+      {Array.from({ length: cols + 8 }, (_, i) => {
+        const h = size * (0.45 + 0.4 * Math.sin(clock * (frozen ? 0 : 7) + i * 1.7) ** 2);
+        return <View key={i} style={{ position: 'absolute', left: i * size + size * 0.1, width: size * 0.8, top: size * 0.35 - h, height: h, borderTopLeftRadius: size * 0.4, borderTopRightRadius: size * 0.4, backgroundColor: col, opacity: 0.85 }} />;
+      })}
     </View>
   );
 }
@@ -251,7 +292,7 @@ export function Star({ cx, cy, size, color = C.star, glow }: { cx: number; cy: n
 }
 
 // ---------- board ----------
-export default function Board({ s, size, pal, clock, fx, bolt, seed, rows, rock, tilesVersion = 0, guide, skin, dark = 0 }: Props) {
+export default function Board({ s, size, pal, clock, fx, bolt, seed, rows, rock, tilesVersion = 0, guide, skin, dark = 0, best }: Props) {
   const [y0, y1] = rows ?? [0, s.rows - 1];
   const inView = (y: number) => y >= y0 - 1 && y <= y1 + 1;
   // walls and pickups are drawn in strips of rows, each memoised on its own, so scrolling
@@ -263,7 +304,14 @@ export default function Board({ s, size, pal, clock, fx, bolt, seed, rows, rock,
   const phase = s.time % PULSE_PERIOD;
   const warning = !lit && phase > PULSE_PERIOD / 2 - 0.35; // flicker just before lighting
   const dyn: React.ReactNode[] = [];
-  const half = size / 2;
+  const half = size / 2, frozen = inStasis(s), calm = isCalm();
+  if (best && inView(best.y)) {
+    // the line to beat
+    dyn.push(
+      <View key="best" style={{ position: 'absolute', left: 0, width: s.cols * size, top: best.y * size, height: 0, borderTopWidth: Math.max(2, size * 0.08), borderStyle: 'dashed', borderColor: C.star, opacity: 0.85 }} />,
+      <Text key="bestT" style={{ position: 'absolute', right: 4, top: best.y * size - size * 0.75, color: C.star, fontSize: Math.max(10, size * 0.45), fontWeight: '900', letterSpacing: 1, textShadowColor: '#000000', textShadowRadius: 6, backgroundColor: 'rgba(0,0,0,0.6)', paddingHorizontal: 4 }}>BEST {best.h} M</Text>,
+    );
+  }
   if (dark > 0.01) {
     // dark zone: black over the maze everywhere but a lit circle around you (hazards are drawn on top, so they still show)
     const pl = moverPos(s.player), R = size * 34;
@@ -296,7 +344,7 @@ export default function Board({ s, size, pal, clock, fx, bolt, seed, rows, rock,
         const pr = t === 'crumble' ? crumbleProgress(s, x, y) : 0, bw = Math.max(1.5, size * 0.06);
         const jx = pr > 0 ? (hash(Math.floor(clock * 40), x * 7 + y) - 0.5) * size * 0.1 : 0;
         const d = size * 0.8, cl = (l: number, tp: number, len: number, ang: number, op: number, col: string) => (
-          <View key={`${l}${tp}`} style={{ position: 'absolute', left: x * size + size * 0.1 + jx + l * d, top: y * size + size * 0.1 + tp * d, width: len * d, height: bw, backgroundColor: col, opacity: op, transform: [{ rotate: `${ang}deg` }], transformOrigin: 'left center' } as object} />
+          <View key={`ck${x},${y},${ang}`} style={{ position: 'absolute', left: x * size + size * 0.1 + jx + l * d, top: y * size + size * 0.1 + tp * d, width: len * d, height: bw, backgroundColor: col, opacity: op, transform: [{ rotate: `${ang}deg` }], transformOrigin: 'left center' } as object} />
         );
         dyn.push(
           <View key={`cr${x},${y}`} style={{ position: 'absolute', left: x * size, top: y * size, width: size, height: size }}>
@@ -329,6 +377,11 @@ export default function Board({ s, size, pal, clock, fx, bolt, seed, rows, rock,
     }
   }
 
+  for (const l of s.lasers) {
+    if (l.y > y1 + 1 || l.y + l.dy * l.len < y0 - 1) continue;
+    dyn.push(<LaserBeam key={`lz${l.x},${l.y}`} l={l} st={laserState(s, l)} size={size} jolt={calm ? 0.5 : rand()} />);
+  }
+
   // spike cubes
   s.cubes.forEach((c, i) => {
     if (!inView(c.y)) return;
@@ -349,7 +402,7 @@ export default function Board({ s, size, pal, clock, fx, bolt, seed, rows, rock,
     const cx = p.x * size + half, cy = p.y * size + half + bob;
     dyn.push(
       <View key={`e${i}`} style={{ position: 'absolute', left: cx - d / 2, top: cy - d / 2, width: d, height: d, alignItems: 'center', justifyContent: 'center' }}>
-        <View style={{ position: 'absolute', width: d * 0.8, height: d * 0.8, backgroundColor: pal.enemy, boxShadow: `0 0 ${d * 0.5}px ${pal.enemy}`, transform: [{ rotate: '45deg' }] }} />
+        <View style={{ position: 'absolute', width: d * 0.8, height: d * 0.8, backgroundColor: frozen ? C.stasis : pal.enemy, boxShadow: `0 0 ${d * 0.5}px ${frozen ? C.stasis : pal.enemy}`, transform: [{ rotate: '45deg' }] }} />
         <View style={{ width: d * 0.3, height: d * 0.3, backgroundColor: '#000', borderRadius: d }} />
       </View>,
     );
@@ -438,7 +491,7 @@ export default function Board({ s, size, pal, clock, fx, bolt, seed, rows, rock,
   const d = size * 0.8;
   const look = dir ?? { dx: 0, dy: 0 };
   const eye = d * 0.16;
-  const charged = (dir && Math.floor(clock * 30) % 2 === 0) || s.status === 'dead';
+  const charged = (dir && !calm && Math.floor(clock * 30) % 2 === 0) || s.status === 'dead';
   const pcx = pp.x * size + half, pcy = pp.y * size + half;
   const sk = skinLook(skin ?? SKINS[0], clock);
   if (shielded(s)) {
@@ -446,7 +499,7 @@ export default function Board({ s, size, pal, clock, fx, bolt, seed, rows, rock,
     const left = shieldLeft(s);
     const on = left > 2 || Math.floor(clock * 8) % 2 === 0;
     if (on) {
-      const col = AURA[Math.floor(clock * 12) % AURA.length];
+      const col = AURA[Math.floor(clock * (calm ? 2 : 12)) % AURA.length];
       const r = size * (0.78 + 0.06 * Math.sin(clock * 18));
       dyn.push(<View key="aura" style={{ position: 'absolute', left: pcx - r, top: pcy - r, width: r * 2, height: r * 2, borderRadius: r, borderWidth: Math.max(2, size * 0.09), borderColor: col, backgroundColor: 'rgba(196,107,255,0.18)', boxShadow: `0 0 ${size * 0.8}px ${col}` }} />);
       if (rand() < 0.6) {
@@ -479,11 +532,12 @@ export default function Board({ s, size, pal, clock, fx, bolt, seed, rows, rock,
     dyn.push(...lightning(rand, pcx + Math.cos(a) * r, pcy + Math.sin(a) * r, pcx + Math.cos(a) * r * 2.1, pcy + Math.sin(a) * r * 2.1, size, size * 0.12, 'pa', 1.5, '#ffffff', pal.edge));
   }
 
-  if (s.endless) dyn.push(...chasers(s.endless, s.time, size, rand, y0, y1, s.status === 'playing'));
+  if (s.endless) dyn.push(...chasers(s.endless, s.time, size, rand, y0, y1, s.status === 'playing', frozen));
+  if (s.endless?.flood) dyn.push(<Flood key="flood" y={s.endless.flood.y} cols={s.cols} rows={s.rows} size={size} clock={clock} frozen={frozen} />);
 
   // occasional power flicker across the whole maze
   const f1 = hash(Math.floor(clock * 14));
-  const flicker = f1 > 0.985 ? 0.35 : f1 > 0.96 ? 0.7 : 1;
+  const flicker = calm ? 1 : f1 > 0.985 ? 0.35 : f1 > 0.96 ? 0.7 : 1;
 
   return (
     <View style={{ width: s.cols * size, height: s.rows * size }}>
@@ -509,13 +563,15 @@ function drawPos(e: Endless, idx: number, sink: number) {
   const p0 = pathPos(e, 0);
   return { x: p0.x, y: p0.y - idx * 0.2 + sink };
 }
-const SERPENT = '#ff2e4d';
-const SERPENT_DARK = '#5c0614';
+const HOT = '#ff2e4d';
+const HOT_DARK = '#5c0614';
+const SERPENT = HOT;
 
-function chasers(e: Endless, time: number, size: number, rand: Rng, y0: number, y1: number, alive: boolean) {
+function chasers(e: Endless, time: number, size: number, rand: Rng, y0: number, y1: number, alive: boolean, frozen: boolean) {
   const out: React.ReactNode[] = [];
   const half = size / 2;
   const sp = e.serpent;
+  const SERPENT = frozen ? '#8fdcf2' : HOT, SERPENT_DARK = frozen ? '#1a5f78' : HOT_DARK;
   const awake = time >= sp.wake;
   // Before it wakes, the serpent's head pushes up out of the rock under the start,
   // squirming more as it gets ready; then it crawls out after you.
@@ -526,7 +582,7 @@ function chasers(e: Endless, time: number, size: number, rand: Rng, y0: number, 
     const q = drawPos(e, idx, sink);
     return idx < 0 ? { x: q.x + squirm, y: q.y } : q;
   };
-  {
+  if (!e.flood) { // during a flood the Surge is the flood
     // body: tail first so the head is drawn on top
     const steps = SERPENT_LEN;
     for (let j = steps; j >= 0; j--) {

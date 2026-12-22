@@ -5,7 +5,8 @@
 // A web boxShadow of blur B is a blur of sigma B / 2 here.
 // Skia is passed in, so scripts/render-check.ts can run this same code on a computer.
 import type { Skia as SkiaInstance, SkCanvas, SkColor, SkFont, SkPaint, SkPath, SkPicture, SkTypeface } from '@shopify/react-native-skia';
-import { CUBE_FIRE, PAD_DIR, crumbleProgress, type Cube, type Endless, type GameState, PULSE_PERIOD, SERPENT_BITE, SERPENT_LEN, cubeFiring, guideLeft, moverPos, pathPos, pulseLit, shieldLeft, shielded, wispAlpha } from './engine';
+import { CUBE_FIRE, PAD_DIR, crumbleProgress, inStasis, laserState, type Cube, type Endless, type GameState, PULSE_PERIOD, SERPENT_BITE, SERPENT_LEN, cubeFiring, guideLeft, moverPos, pathPos, pulseLit, shieldLeft, shielded, wispAlpha } from './engine';
+import { isCalm } from './calm';
 import { trailCells, trailGlow } from './guide';
 import { SKINS, skinLook } from './skins';
 import { DARK_ALPHA, DARK_INNER, DARK_OUTER } from './zones';
@@ -16,8 +17,9 @@ import { AURA, C, PALETTES, type Palette } from './theme';
 type SkiaApi = typeof SkiaInstance;
 const BAND_ROWS = 6;
 const GOLD = '#ffd23f';
-const SERPENT = '#ff2e4d';
-const SERPENT_DARK = '#5c0614';
+const HOT = '#ff2e4d';
+const HOT_DARK = '#5c0614';
+const SERPENT = HOT;
 const WISP = '#38e8ff';
 
 export type View = { w: number; h: number; size: number; pal: Palette; rock: boolean };
@@ -143,6 +145,17 @@ export function createRenderer(Skia: SkiaApi, typeface: SkTypeface | null) {
     c.drawPath(chevronUp, stroke('#3a2a00', 0.26));
     c.restore();
   };
+  // the Stasis Cell (Board.tsx draws the same): an ice crystal
+  const crystal = (c: SkCanvas, cx: number, cy: number, size: number) => {
+    const d = size * 0.54, b = Math.max(1.5, size * 0.05), i = d * 0.42;
+    c.save();
+    c.rotate(45, cx, cy);
+    box(c, cx - d / 2, cy - d / 2, d, d, blur(C.stasis, size * 0.4));
+    box(c, cx - d / 2, cy - d / 2, d, d, fill('#ffffff'));
+    box(c, cx - d / 2 + b, cy - d / 2 + b, d - b * 2, d - b * 2, fill(C.stasis));
+    box(c, cx - i / 2, cy - i / 2, i, i, fill('#1a7fa8'));
+    c.restore();
+  };
   // the Volt Berry (Board.tsx draws the same)
   const berry = (c: SkCanvas, cx: number, cy: number, size: number) => {
     const d = size * 0.72, r = d / 2, y = cy + size * 0.06, leaf = size * 0.26;
@@ -260,6 +273,7 @@ export function createRenderer(Skia: SkiaApi, typeface: SkTypeface | null) {
         } else if (p === 'star') star(c, cx, cy, size * 0.7);
         else if (p === 'fruit') berry(c, cx, cy, size);
         else if (p === 'beacon') beacon(c, cx, cy, size);
+        else if (p === 'stasis') crystal(c, cx, cy, size);
       }
     }
   });
@@ -328,7 +342,8 @@ export function createRenderer(Skia: SkiaApi, typeface: SkTypeface | null) {
     c.restore();
   }
 
-  function drawChasers(c: SkCanvas, e: Endless, time: number, size: number, rand: () => number, seen: (y: number) => boolean, alive: boolean) {
+  function drawChasers(c: SkCanvas, e: Endless, time: number, size: number, rand: () => number, seen: (y: number) => boolean, alive: boolean, frozen: boolean) {
+    const SERPENT = frozen ? '#8fdcf2' : HOT, SERPENT_DARK = frozen ? '#1a5f78' : HOT_DARK;
     const half = size / 2, sp = e.serpent, awake = time >= sp.wake;
     // before it wakes, the serpent's head pushes up out of the rock under the start
     const k = awake ? 1 : Math.max(0, Math.min(1, time / sp.wake));
@@ -338,6 +353,7 @@ export function createRenderer(Skia: SkiaApi, typeface: SkTypeface | null) {
       const p0 = pathPos(e, 0);
       return { x: p0.x + squirm, y: p0.y - i * 0.2 + sink };
     };
+    if (!e.flood) { // during a flood the Surge is the flood
     for (let i = SERPENT_LEN; i >= 0; i--) {
       const q = pos(sp.h - i);
       if (!seen(q.y)) continue;
@@ -365,6 +381,7 @@ export function createRenderer(Skia: SkiaApi, typeface: SkTypeface | null) {
     if (rand() < 0.5) {
       const i = rand() * SERPENT_LEN, a = pos(sp.h - i), b = pos(sp.h - i - 2);
       if (seen(a.y)) lightning(c, rand, a.x * size + half, a.y * size + half, b.x * size + half, b.y * size + half, size, size * 0.3, 1.5, SERPENT);
+    }
     }
     for (const w of e.wisps) {
       if (!seen(w.y)) continue;
@@ -397,9 +414,17 @@ export function createRenderer(Skia: SkiaApi, typeface: SkTypeface | null) {
     const strips = visibleBands(s, v, y0, y1);
     for (const b of strips) c.drawPicture(b.walls);
     // occasional power flicker across the whole maze (the background is black, so dimming = black on top)
-    const f1 = hash(Math.floor(clock * 14)), dim = f1 > 0.985 ? 0.65 : f1 > 0.96 ? 0.3 : 0;
+    const f1 = hash(Math.floor(clock * 14)), dim = isCalm() ? 0 : f1 > 0.985 ? 0.65 : f1 > 0.96 ? 0.3 : 0;
     if (dim) box(c, 0, y0 * size, s.cols * size, (y1 - y0 + 1) * size, fill('#000000', dim));
     for (const b of strips) c.drawPicture(b.pickups);
+    const frozen = inStasis(s), calm = isCalm();
+    if (f.best && seen(f.best.y)) {
+      // the line to beat
+      const y = f.best.y * size, w = Math.max(2, size * 0.08), fs = Math.max(10, size * 0.45), label = `BEST ${f.best.h} M`, tw = textWidth(label, Math.round(fs), 1);
+      for (let x = 0; x < s.cols * size; x += size * 0.7) box(c, x, y - w / 2, size * 0.42, w, fill(C.star, 0.85));
+      box(c, s.cols * size - tw - 12, y - size * 0.75, tw + 8, size * 0.6, fill('#000000', 0.6));
+      text(c, label, s.cols * size - tw / 2 - 8, y - size * 0.45, fs, C.star, '#000000', 1, Infinity, 4, 1);
+    }
     if (f.dark > 0.01) {
       // dark zone: black over the maze everywhere but a lit circle around you (hazards are drawn after, so they still show)
       const pl = moverPos(s.player), R = size * 34, p = darkPaint(R, size);
@@ -462,6 +487,22 @@ export function createRenderer(Skia: SkiaApi, typeface: SkTypeface | null) {
       }
     }
 
+    for (const l of s.lasers) {
+      if (l.y > y1 + 1 || l.y + l.dy * l.len < y0 - 1) continue;
+      const st = laserState(s, l), firing = st === 2, jolt = calm ? 0.5 : rand();
+      const h = firing ? size * (0.34 + 0.12 * jolt) : Math.max(1, size * (0.04 + 0.08 * st)), len = (l.len + 0.5) * size, e = size * 0.5, b = Math.max(1.5, size * 0.07);
+      c.save();
+      c.translate((l.x + 0.5) * size, (l.y + 0.5) * size);
+      c.rotate(l.dx > 0 ? 0 : l.dx < 0 ? 180 : 90, 0, 0);
+      if (st > 0) box(c, 0, -h / 2 - (firing ? size * 0.12 : 0), len, h + (firing ? size * 0.24 : 0), blur(C.laser, size * (firing ? 0.3 : 0.15), firing ? 1 : st));
+      box(c, 0, -h / 2, len, h, fill(firing ? '#ffffff' : C.laser, firing ? 1 : st > 0 ? 0.35 + 0.5 * st * (jolt > 0.4 ? 1 : 0.5) : 0.22));
+      const ex = -e / 2 + size * 0.15;
+      box(c, ex, -e / 2, e, e, blur(C.laser, size * (0.1 + 0.15 * Math.min(1, st))), size * 0.1);
+      box(c, ex, -e / 2, e, e, fill(st > 0 ? '#ffffff' : C.laser), size * 0.1);
+      box(c, ex + b, -e / 2 + b, e - b * 2, e - b * 2, fill('#2a0d08'), size * 0.05);
+      c.restore();
+    }
+
     for (const cube of s.cubes) {
       if (!seen(cube.y)) continue;
       drawCube(c, cube, s, size, pal.edge, rand());
@@ -477,8 +518,8 @@ export function createRenderer(Skia: SkiaApi, typeface: SkTypeface | null) {
       const cx = p.x * size + half, cy = p.y * size + half + Math.sin(s.time * 8 + i) * size * 0.05;
       c.save();
       c.rotate(45, cx, cy);
-      box(c, cx - d * 0.4, cy - d * 0.4, d * 0.8, d * 0.8, blur(pal.enemy, d * 0.25));
-      box(c, cx - d * 0.4, cy - d * 0.4, d * 0.8, d * 0.8, fill(pal.enemy));
+      box(c, cx - d * 0.4, cy - d * 0.4, d * 0.8, d * 0.8, blur(frozen ? C.stasis : pal.enemy, d * 0.25));
+      box(c, cx - d * 0.4, cy - d * 0.4, d * 0.8, d * 0.8, fill(frozen ? C.stasis : pal.enemy));
       c.restore();
       c.drawCircle(cx, cy, d * 0.15, fill('#000000'));
       if (rand() < 0.35) {
@@ -543,10 +584,10 @@ export function createRenderer(Skia: SkiaApi, typeface: SkTypeface | null) {
     const pp = moverPos(s.player), dir = s.player.dir, d = size * 0.8;
     const pcx = pp.x * size + half, pcy = pp.y * size + half;
     const hit = !dir && s.time - s.bump < 0.12;
-    const charged = (dir && Math.floor(clock * 30) % 2 === 0) || s.status === 'dead';
+    const charged = (dir && !calm && Math.floor(clock * 30) % 2 === 0) || s.status === 'dead';
     if (shielded(s) && (shieldLeft(s) > 2 || Math.floor(clock * 8) % 2 === 0)) {
       // immortal: a rainbow force field, blinking as it runs out
-      const col = AURA[Math.floor(clock * 12) % AURA.length], r = size * (0.78 + 0.06 * Math.sin(clock * 18)), w = Math.max(2, size * 0.09);
+      const col = AURA[Math.floor(clock * (calm ? 2 : 12)) % AURA.length], r = size * (0.78 + 0.06 * Math.sin(clock * 18)), w = Math.max(2, size * 0.09);
       circle(c, pcx, pcy, r, fill(FRUIT_COLOR, 0.18));
       outerGlow(c, pcx, pcy, r, blur(col, size * 0.4));
       c.drawCircle(pcx, pcy, r - w / 2, stroke(col, w));
@@ -570,7 +611,19 @@ export function createRenderer(Skia: SkiaApi, typeface: SkTypeface | null) {
       lightning(c, rand, pcx + Math.cos(a) * r, pcy + Math.sin(a) * r, pcx + Math.cos(a) * r * 2.1, pcy + Math.sin(a) * r * 2.1, size, size * 0.12, 1.5, pal.edge);
     }
 
-    if (s.endless) drawChasers(c, s.endless, s.time, size, rand, seen, s.status === 'playing');
+    if (s.endless) drawChasers(c, s.endless, s.time, size, rand, seen, s.status === 'playing', frozen);
+    const fl = s.endless?.flood;
+    if (fl && fl.y < y1 + 2) {
+      // the flood: the Surge filling the maze from below
+      const col = frozen ? C.stasis : SERPENT, top = fl.y * size, x0 = -size * 4, w = (s.cols + 8) * size;
+      box(c, x0, top + size * 0.3, w, (y1 + 3 - fl.y) * size, fill(col, 0.42));
+      for (let i = 0; i < s.cols + 8; i++) {
+        const h = size * (0.45 + 0.4 * Math.sin(clock * (frozen ? 0 : 7) + i * 1.7) ** 2);
+        box(c, x0 + i * size + size * 0.1, top + size * 0.35 - h, size * 0.8, h, fill(col, 0.85), Math.min(h / 2, size * 0.35));
+      }
+      box(c, x0, top, w, size * 0.7, blur(col, size * 0.6));
+      box(c, x0, top + size * 0.3, w, Math.max(2, size * 0.16), fill('#ffffff'));
+    }
 
     // "+120" floating up from where you landed
     for (const p of f.score?.popups ?? []) {
@@ -587,6 +640,7 @@ export function createRenderer(Skia: SkiaApi, typeface: SkTypeface | null) {
   // things fixed to the screen: danger glow, banner, catchphrase, flash
   function drawScreen(c: SkCanvas, f: Frame, v: View) {
     const { s, clock } = f, { w, h, pal } = v, playing = s.status === 'playing';
+    if (inStasis(s)) for (const [x, y, bw, bh] of [[0, 0, w, 10], [0, h - 10, w, 10], [0, 0, 10, h], [w - 10, 0, 10, h]]) box(c, x, y, bw, bh, blur(C.stasis, 18, 0.55));
     const surge = surgeOf(s);
     if (surge > 0.05 && playing) {
       const a = surge * (0.35 + 0.25 * Math.sin(clock * (8 + surge * 10)));
@@ -605,11 +659,11 @@ export function createRenderer(Skia: SkiaApi, typeface: SkTypeface | null) {
     const hype = f.score?.hype;
     if (hype && playing) {
       const age = clock - hype.t0, k = age / HYPE_LIFE[hype.level], big = hype.level >= 2;
-      const col = hype.level === 3 ? (Math.floor(clock * 10) % 2 ? GOLD : '#ffffff') : hype.level === 2 ? PALETTES[Math.floor(clock * 12) % PALETTES.length].edge : pal.edge;
+      const col = hype.level === 3 ? (isCalm() || Math.floor(clock * 10) % 2 ? GOLD : '#ffffff') : hype.level === 2 ? PALETTES[Math.floor(clock * (isCalm() ? 1.5 : 12)) % PALETTES.length].edge : pal.edge;
       const fade = Math.max(0, Math.min(1, age / 0.08, (1 - k) / 0.2)), ring = Math.min(1, age / 0.5);
       c.save();
       c.translate(w / 2, h / 2);
-      if (big) {
+      if (big && !isCalm()) {
         c.save();
         c.rotate(age * 70, 0, 0);
         for (let i = 0; i < 12; i++) {

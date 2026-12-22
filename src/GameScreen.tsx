@@ -1,11 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, Platform, Pressable, Share, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { AppState, BackHandler, Platform, Pressable, Share, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Beacon, Berry, Star } from './Board';
-import { DIRS, Dir, GameState, burstWarning, bursting, isWall, MAX_FRAME, SERPENT_WAKE, guideLeft, guiding, moverPos, parseLevel, shieldLeft, shielded, step, swipe } from './engine';
+import { Award, Totals, NO_TOTALS, addRun, dailySeed, newAwards } from './awards';
+import { Beacon, Berry, LaserBeam, Star, Stasis } from './Board';
+import { isCalm } from './calm';
+import { Cause, DIRS, Dir, FLOOD_START, PIT_HEAL, inStasis, laserState, stasisLeft, GameState, burstWarning, bursting, isPad, isWall, MAX_FRAME, SERPENT_WAKE, guideLeft, guiding, moverPos, parseLevel, shieldLeft, shielded, step, swipe } from './engine';
 import { Stop, guideRoute } from './guide';
 import { World, WORLD_W, chunkOfRow, chunkTop, growWorld, newWorld } from './endless';
-import { BOLT_FADE, Bolt, FX_LIFE, Frame, Fx, surgeOf } from './frame';
+import { BOLT_FADE, Bolt, Card, FX_LIFE, Frame, Fx, surgeOf } from './frame';
 import GameBoard, { BoardHandle, DRAWS_DIRECTLY } from './GameBoard';
 import { BEACON_COLOR, FRUIT_COLOR, Score, fmt, newScore, updateScore } from './hype';
 import { ComboBadge, FinalScore, ScoreCounter } from './HypeFx';
@@ -15,9 +17,10 @@ import { Mission, MissionState, RunStats, missionsFor, recordRun } from './missi
 import { resumeMusic, setIntensity, startMusic, stopMusic } from './music';
 import { REVIVE_COST, SKINS, Skin, runEarnings } from './skins';
 import { playSound } from './sound';
-import { ZONE_CHUNKS, isDarkZone, zoneName } from './zones';
+import { ZONE_CHUNKS, modTitle, modsOf, zoneName } from './zones';
 import { C, paletteFor } from './theme';
 
+export type Settings = { sound: boolean; music: boolean; haptics: boolean; calm: boolean };
 type Props = {
   index: number;
   endless?: boolean; // the endless climb instead of a stage
@@ -34,13 +37,16 @@ type Props = {
   wallet?: number; // coins to spend on a revive
   onSpend?: (coins: number) => void;
   missions?: MissionState;
-  settings?: { sound: boolean; music: boolean; haptics: boolean };
-  onSetting?: (key: 'sound' | 'music' | 'haptics') => void;
-  durations?: { fruit: number; beacon: number }; // power-up seconds, with shop upgrades
+  settings?: Settings;
+  onSetting?: (key: keyof Settings) => void;
+  day?: string; // the Daily Climb: that day's maze, the same every try
+  totals?: Totals; // lifetime totals, to see which awards a run earns
+  durations?: { fruit: number; beacon: number; stasis: number }; // power-up seconds, with shop upgrades
 };
 
 // Where people can play: shown in the share message.
 export const SHARE_URL = 'https://claude.ai/artifact/N54Cx5WGVbYUkJbC8jn79m';
+const COUNT_STEP = 0.45; // seconds per number of the 3-2-1 after a pause
 const REVIVE_WAIT = 5; // seconds to decide on a revive
 
 // First-run tutorial: a hint for each step, shown until the condition moves it on
@@ -50,11 +56,28 @@ const TIPS = [
   { text: 'KEEP CLIMBING!', sub: 'EAT DOTS · DODGE SPIKES' },
   { text: 'THE SURGE IS AWAKE!', sub: 'IT FOLLOWS YOUR TRAIL · DON\'T STOP' },
 ];
-const POWER_INFO = {
-  fruit: { title: 'VOLT BERRY', text: (sec: number) => `EAT IT TO BE IMMORTAL FOR ${sec} SECONDS`, sub: 'SLIDE THROUGH SPIKES · SMASH DRONES & WISPS · THE SURGE CAN\'T BITE', color: FRUIT_COLOR },
-  beacon: { title: 'PATH BEACON', text: (sec: number) => `EAT IT TO SEE THE WAY UP FOR ${sec} SECONDS`, sub: 'FOLLOW THE GLOWING ARROWS', color: BEACON_COLOR },
+type Seconds = { fruit: number; beacon: number; stasis: number };
+const CARDS: Record<Card, { kind: string; title: string; text: (t: Seconds) => string; sub: string; color: string }> = {
+  fruit: { kind: 'NEW POWER-UP!', title: 'VOLT BERRY', text: (t) => `EAT IT TO BE IMMORTAL FOR ${t.fruit} SECONDS`, sub: 'SLIDE THROUGH SPIKES · SMASH DRONES & WISPS · THE SURGE CAN\'T BITE', color: FRUIT_COLOR },
+  beacon: { kind: 'NEW POWER-UP!', title: 'PATH BEACON', text: (t) => `EAT IT TO SEE THE WAY UP FOR ${t.beacon} SECONDS`, sub: 'FOLLOW THE GLOWING ARROWS', color: BEACON_COLOR },
+  stasis: { kind: 'NEW POWER-UP!', title: 'STASIS CELL', text: (t) => `EAT IT TO FREEZE THE SURGE FOR ${t.stasis} SECONDS`, sub: 'DRONES, WISPS AND LASERS STOP TOO', color: C.stasis },
+  crumble: { kind: 'WATCH OUT!', title: 'CRUMBLING FLOOR', text: () => 'IT FALLS AWAY AFTER YOU CROSS IT', sub: 'DON\'T GO STRAIGHT BACK · IT GROWS BACK AFTER A WHILE', color: C.coin },
+  pad: { kind: 'SOMETHING NEW!', title: 'BOUNCE PAD', text: () => 'IT FLINGS YOU THE WAY IT POINTS', sub: 'USE IT TO TURN CORNERS WITHOUT STOPPING', color: '#38e8ff' },
+  laser: { kind: 'WATCH OUT!', title: 'WALL LASER', text: () => 'IT CHARGES, THEN FIRES DOWN THE LINE', sub: 'NEVER REST IN THE THIN RED LINE', color: C.laser },
 };
-type Card = keyof typeof POWER_INFO;
+
+// what to say about each way to go
+const DEATHS: Record<Cause, { title: string; what: string; tip: string }> = {
+  serpent: { title: 'CAUGHT!', what: 'THE SURGE GOT YOU', tip: 'IT FOLLOWS YOUR TRAIL: DETOURS SLOW IT DOWN TOO' },
+  flood: { title: 'SWALLOWED!', what: 'THE FLOOD GOT YOU', tip: 'IN A FLOOD ONLY HEIGHT COUNTS: SKIP THE DOTS' },
+  wisp: { title: 'ZAPPED!', what: 'A WISP GOT YOU', tip: 'WISPS ARE SLOW: KEEP MOVING AND THEY FADE' },
+  drone: { title: 'ZAPPED!', what: 'A DRONE GOT YOU', tip: 'WATCH ITS RHYTHM, SLIDE AS IT LEAVES' },
+  laser: { title: 'FRIED!', what: 'A LASER GOT YOU', tip: 'A FLICKERING LINE MEANS IT\'S ABOUT TO FIRE' },
+  spike: { title: 'SPIKED!', what: 'YOU SLID INTO SPIKES', tip: 'LOOK WHERE A SLIDE ENDS BEFORE YOU SWIPE' },
+  pulse: { title: 'SPIKED!', what: 'PULSE SPIKES LIT UP', tip: 'CROSS PULSE SPIKES WHILE THEY\'RE DARK' },
+  cube: { title: 'SPIKED!', what: 'A SPIKE CUBE GOT YOU', tip: 'REST BESIDE A CUBE FOR ONLY A MOMENT' },
+  pit: { title: 'YOU FELL!', what: 'THE FLOOR WAS GONE', tip: `CRUMBLING FLOOR GROWS BACK AFTER ${PIT_HEAL} SECONDS` },
+};
 
 const HUD_H = 56;
 
@@ -103,8 +126,10 @@ type Runtime = {
   score: Score | null;
   overAt: number;
   guide: { route: Stop[]; at: string } | null; // Path Beacon trail, and where it was worked out from
-  padded: boolean; // announced the bounce pads this run
-  crumbled: boolean; // announced the crumbling floor this run
+  hot: boolean; // a laser on screen is firing
+  resume: number; // seconds of countdown left before play goes on after a pause
+  day?: string;
+  bestLine: number; // best height before this run, drawn as a line across the maze
   dark: number; // how dark the maze is now, easing toward the zone's setting
   paused: boolean;
   card: Card | null; // a power-up being explained (the game waits)
@@ -113,20 +138,20 @@ type Runtime = {
   reviveAt: number;
   revived: boolean;
   skin: Skin;
-  result: { earned: number; done: Mission[] } | null;
+  result: { earned: number; done: Mission[]; awards: Award[] } | null;
   shownCards: string[];
 };
 
-function makeRuntime(def: (typeof LEVELS)[number], endlessSeed: number | null, bestScore = 0, skin: Skin = SKINS[0], tutorial = false, dur?: { fruit: number; beacon: number }): Runtime {
+function makeRuntime(def: (typeof LEVELS)[number], endlessSeed: number | null, bestScore = 0, skin: Skin = SKINS[0], tutorial = false, dur?: Seconds, bestLine = 0): Runtime {
   const world = endlessSeed === null ? null : newWorld(endlessSeed);
-  if (world && dur) { world.s.shieldTime = dur.fruit; world.s.guideTime = dur.beacon; }
+  if (world && dur) { world.s.shieldTime = dur.fruit; world.s.guideTime = dur.beacon; world.s.stasisTime = dur.stasis; }
   if (world && tutorial) world.s.endless!.serpent.wake = 1e9; // the Surge waits until you've made your first move
   return {
     s: world ? world.s : parseLevel(def), reported: false, cam: { x: 0, y: 0, snap: true }, view: { w: 0, h: 0 }, size: 0,
     clock: 0, fx: [], bolt: null, flash: { t0: -9, color: '#fff', a: 0 }, shake: { t0: -9, amp: 0 }, frame: 0,
     world, zone: 0, banner: world && !tutorial ? { text: 'OUTRUN THE SURGE', t0: 0 } : null,
     score: world ? newScore(bestScore) : null, overAt: -1, guide: null,
-    dark: 0, crumbled: false, padded: false, paused: false, card: null, tip: tutorial && world ? { i: 0, t0: 0, dir: firstWay(world.s) } : null, phase: 'playing', reviveAt: 0, revived: false, skin, result: null, shownCards: [],
+    dark: 0, hot: false, resume: 0, bestLine: 0, paused: false, card: null, tip: tutorial && world ? { i: 0, t0: 0, dir: firstWay(world.s) } : null, phase: 'playing', reviveAt: 0, revived: false, skin, result: null, shownCards: [],
   };
 }
 
@@ -137,11 +162,11 @@ function firstWay(s: GameState) {
   return (ways.find(([, d]) => !isWall(s, p.x + d.dx, p.y + d.dy)) ?? ways[0])[0];
 }
 
-const newSeed = () => 1 + Math.floor(Math.random() * 1e9);
+const seedFor = (day?: string) => (day ? dailySeed(day) : 1 + Math.floor(Math.random() * 1e9));
 
 function snapshot(rt: Runtime): Frame {
   const sinceShake = rt.clock - rt.shake.t0;
-  const amp = rt.shake.amp * Math.exp(-sinceShake * 14);
+  const amp = rt.shake.amp * (isCalm() ? 0.25 : 1) * Math.exp(-sinceShake * 14);
   const jx = amp > 0.3 ? (Math.random() * 2 - 1) * amp : 0;
   const jy = amp > 0.3 ? (Math.random() * 2 - 1) * amp : 0;
   return {
@@ -151,7 +176,7 @@ function snapshot(rt: Runtime): Frame {
     clock: rt.clock,
     fx: [...rt.fx],
     bolt: rt.bolt ? { ...rt.bolt } : null,
-    flashA: rt.flash.a * Math.max(0, 1 - (rt.clock - rt.flash.t0) / 0.14),
+    flashA: rt.flash.a * (isCalm() ? 0.12 : 1) * Math.max(0, 1 - (rt.clock - rt.flash.t0) / 0.14),
     flashColor: rt.flash.color,
     seed: rt.frame,
     viewH: rt.view.h,
@@ -163,7 +188,8 @@ function snapshot(rt: Runtime): Frame {
     guide: rt.guide?.route ?? null,
     skin: rt.skin,
     dark: rt.dark,
-    ui: { paused: rt.paused, card: rt.card, tip: rt.tip ? { ...rt.tip } : null, phase: rt.phase, reviveAt: rt.reviveAt, result: rt.result },
+    best: rt.world && rt.bestLine >= 20 ? { y: rt.s.endless!.startY - rt.bestLine, h: rt.bestLine } : null,
+    ui: { paused: rt.paused, card: rt.card, tip: rt.tip ? { ...rt.tip } : null, phase: rt.phase, reviveAt: rt.reviveAt, result: rt.result, count: Math.ceil(rt.resume / COUNT_STEP) },
   };
 }
 
@@ -174,9 +200,11 @@ export default function GameScreen(props: Props) {
   const live = useRef(props);
   useEffect(() => { live.current = props; });
   const tutorialFor = () => endless && !(live.current.seen ?? []).includes('tutorial');
-  const [initial] = useState(() => makeRuntime(def, endless ? newSeed() : null, bestScore, skin, endless && !(props.seen ?? []).includes('tutorial'), props.durations));
+  const [initial] = useState(() => makeRuntime(def, endless ? seedFor(props.day) : null, bestScore, skin, endless && !(props.seen ?? []).includes('tutorial'), props.durations, bestHeight));
   const [copied, setCopied] = useState(false);
   const rt = useRef<Runtime>(initial);
+  // browser tests (scripts/web-check.cjs) reach the running game through this; normal builds leave it out
+  useEffect(() => { if (process.env.EXPO_PUBLIC_TEST) (globalThis as { __run?: unknown }).__run = rt; });
   const board = useRef<BoardHandle>(null);
   const [frame, setFrame] = useState<Frame>(() => snapshot(initial));
   const pal = endless ? paletteFor(frame.zone) : paletteFor(index);
@@ -186,11 +214,11 @@ export default function GameScreen(props: Props) {
 
   const restart = useCallback(() => {
     const r = rt.current;
-    Object.assign(r, makeRuntime(def, endless ? newSeed() : null, bestScore, skin, tutorialFor(), live.current.durations), { view: r.view, size: r.size });
+    Object.assign(r, makeRuntime(def, endless ? seedFor(live.current.day) : null, bestScore, skin, tutorialFor(), live.current.durations, bestHeight), { view: r.view, size: r.size });
     setCopied(false);
     if (endless) startMusic();
     setFrame(snapshot(r));
-  }, [def, endless, bestScore, skin]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [def, endless, bestScore, bestHeight, skin]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // music plays during the endless climb
   useEffect(() => {
@@ -203,6 +231,7 @@ export default function GameScreen(props: Props) {
     const r = rt.current;
     if (r.phase !== 'playing' || r.paused === v || !r.world) return;
     r.paused = v;
+    r.resume = v ? 0 : 3 * COUNT_STEP; // 3-2-1 before it moves again
     if (v) stopMusic(); else resumeMusic();
     setFrame(snapshot(r));
   }, []);
@@ -229,12 +258,29 @@ export default function GameScreen(props: Props) {
     const s = r.s;
     if (r.world) {
       const sc = r.score!, L = live.current;
-      const stats: RunStats = { height: s.endless!.height, score: Math.round(sc.score), dots: s.dots, fruits: sc.fruits, beacons: sc.beacons, smashes: sc.smashes, maxCombo: sc.maxCombo, coins: s.coins };
-      r.result = { earned: runEarnings(stats.coins, stats.height), done: recordRun(missionsFor(L.missions), stats).done };
+      const stats: RunStats = { height: s.endless!.height, score: Math.round(sc.score), dots: s.dots, fruits: sc.fruits, beacons: sc.beacons, smashes: sc.smashes, stasis: sc.stasis, nears: sc.nears, floods: s.endless!.floods, bonus: s.endless!.bonus, maxCombo: sc.maxCombo, coins: s.coins };
+      r.result = { earned: runEarnings(stats.coins, stats.height) + stats.bonus, done: recordRun(missionsFor(L.missions), stats).done, awards: newAwards(L.totals ?? NO_TOTALS, addRun(L.totals, stats, false)) };
       if (r.tip && r.tip.i >= 1) L.onSeen?.('tutorial');
       L.onEndlessOver?.(stats);
     } else if (s.status === 'won') live.current.onWin(index, s.stars, s.coins);
   }, [index]);
+
+  // leaving mid-run still banks the score, coins and missions
+  const quit = useCallback(() => {
+    const r = rt.current;
+    if (r.world && r.phase !== 'over') finish(r);
+    onExit();
+  }, [finish, onExit]);
+
+  // Android's back button: pause, then leave
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      const r = rt.current;
+      if (r.world && r.phase === 'playing' && !r.paused) { if (r.card) dismissCard(); else setPaused(true); } else quit();
+      return true;
+    });
+    return () => sub.remove();
+  }, [quit, setPaused, dismissCard]);
 
   const revive = useCallback(() => {
     const r = rt.current, s = r.s, e = s.endless;
@@ -246,7 +292,10 @@ export default function GameScreen(props: Props) {
     s.status = 'playing';
     s.player.dir = null; s.player.t = 0; s.queued = null;
     s.shieldUntil = s.time + 3; // a moment of immortality to get away
-    e.killer = undefined;
+    s.cause = null;
+    for (const p of s.pits) s.tiles[p.y][p.x] = 'crumble'; // solid ground again
+    s.pits = [];
+    if (e.flood) e.flood.y = s.player.y + FLOOD_START;
     e.serpent.h = Math.min(e.serpent.h, e.path.length - 1) - 14;
     e.wisps = [];
     r.banner = { text: 'REVIVED!', t0: r.clock };
@@ -279,6 +328,13 @@ export default function GameScreen(props: Props) {
       if (r.paused || r.card) { last = t; raf = requestAnimationFrame(loop); return; } // waiting for the player
       const dt = last ? Math.min((t - last) / 1000, MAX_FRAME) : 0;
       last = t;
+      if (r.resume > 0) { // 3-2-1 after a pause
+        const n = Math.ceil(r.resume / COUNT_STEP);
+        r.resume = Math.max(0, r.resume - dt);
+        if (Math.ceil(r.resume / COUNT_STEP) !== n) { if (r.resume > 0) playSound('dot'); setFrame(snapshot(r)); }
+        raf = requestAnimationFrame(loop);
+        return;
+      }
       const s = r.s;
       const wasAsleep = !!s.endless && s.time < s.endless.serpent.wake;
       step(s, dt);
@@ -293,12 +349,13 @@ export default function GameScreen(props: Props) {
           r.zone = zone;
           const np = paletteFor(zone);
           r.flash = { t0: now, color: np.edge, a: 0.35 };
-          if (isDarkZone(zone)) r.score?.queue.push({ text: 'BLACKOUT!', sub: `ZONE ${zone + 1} · THE MAZE FADES · DANGER STILL GLOWS`, level: 2 });
+          const twist = modTitle(modsOf(zone));
+          if (twist) r.score?.queue.push({ text: twist.text, sub: `ZONE ${zone + 1} · ${twist.sub}`, level: 2 });
           else r.score?.queue.push({ text: `ZONE ${zone + 1}`, sub: zoneName(zone), level: 1 });
           playSound('star');
         }
         // dark zones: the maze fades out and back in (and is lit again once the run is over)
-        const darkTo = s.status === 'playing' && isDarkZone(r.zone) ? 1 : 0;
+        const darkTo = s.status === 'playing' && modsOf(r.zone).dark ? 1 : 0;
         r.dark += Math.sign(darkTo - r.dark) * Math.min(Math.abs(darkTo - r.dark), dt * 1.2);
         if (wasAsleep && s.time >= s.endless!.serpent.wake) {
           playSound('cube');
@@ -313,11 +370,11 @@ export default function GameScreen(props: Props) {
       if (r.score) {
         for (const cue of updateScore(r.score, s, s.events, now, dt, pal.edge)) {
           playSound(cue.sound);
-          const col = cue.sound === 'power' ? FRUIT_COLOR : cue.sound === 'reveal' ? BEACON_COLOR : cue.level === 3 ? C.star : pal.edge;
+          const col = cue.sound === 'power' ? FRUIT_COLOR : cue.sound === 'reveal' ? BEACON_COLOR : cue.sound === 'freeze' ? C.stasis : cue.sound === 'surge' ? C.spike : cue.level === 3 ? C.star : pal.edge;
           r.flash = { t0: now, color: col, a: cue.flash };
           r.shake = { t0: now, amp: cue.shake };
           if (cue.level >= 2) {
-            buzz(cue.sound === 'power' || cue.sound === 'reveal' ? 'power' : 'milestone');
+            buzz(cue.sound !== 'win' && cue.sound !== 'star' ? 'power' : 'milestone');
             spawn('burst', s.player.x, s.player.y, col, true);
             spawn('sparks', s.player.x, s.player.y, cue.level === 3 ? C.star : '#ffffff', true);
           }
@@ -346,15 +403,15 @@ export default function GameScreen(props: Props) {
           case 'coin': playSound('coin'); spawn('sparks', e.x, e.y, C.coin); break;
           case 'fruit': spawn('sparks', e.x, e.y, FRUIT_COLOR, true); break;
           case 'beacon': spawn('sparks', e.x, e.y, BEACON_COLOR, true); break;
+          case 'stasis': spawn('sparks', e.x, e.y, C.stasis, true); break;
+          case 'unstasis': playSound('unshield'); r.banner = { text: 'THAWED', t0: now }; break;
           case 'pad':
             playSound('pad');
             spawn('sparks', e.x, e.y, '#38e8ff');
-            if (!r.padded && r.world) { r.padded = true; r.banner = { text: 'BOUNCE PAD', t0: now }; }
             break;
           case 'crumble':
             playSound('crumble');
             spawn('sparks', e.x, e.y, '#ffb347');
-            if (!r.crumbled && r.world) { r.crumbled = true; r.banner = { text: 'CRUMBLING FLOOR', t0: now }; }
             break;
           case 'surge':
             playSound('surge');
@@ -405,17 +462,30 @@ export default function GameScreen(props: Props) {
         if (tip.i === 3 && now - tip.t0 > 3) { r.tip = null; live.current.onSeen?.('tutorial'); }
       }
       s.events.length = 0;
-      // the first time a power-up comes into view, stop and explain it
+      if (s.lasers.length && r.size > 0 && s.status === 'playing') {
+        const y0 = r.cam.y / r.size, y1 = y0 + r.view.h / r.size;
+        const hot = !inStasis(s) && s.lasers.some((l) => l.y >= y0 && l.y <= y1 && laserState(s, l) === 2);
+        if (hot && !r.hot) playSound('laser');
+        r.hot = hot;
+      }
+      // the first time a power-up or a new hazard comes into view, stop and explain it
       if (r.world && r.frame % 6 === 0 && s.status === 'playing' && !(r.tip && r.tip.i === 0) && r.size > 0) {
         const seen = [...(live.current.seen ?? []), ...r.shownCards];
-        const want = (Object.keys(POWER_INFO) as Card[]).filter((k) => !seen.includes(k));
+        const want = (Object.keys(CARDS) as Card[]).filter((k) => !seen.includes(k));
         if (want.length) {
           const y0 = Math.max(0, Math.floor(r.cam.y / r.size)), y1 = Math.min(s.rows - 1, Math.floor((r.cam.y + r.view.h) / r.size) - 1);
-          for (let y = y0; y <= y1 && !r.card; y++) for (const p of s.pickups[y]) if (p && (want as string[]).includes(p)) { r.card = p as Card; break; }
+          for (let y = y0; y <= y1 && !r.card; y++) {
+            for (let x = 0; x < s.cols; x++) {
+              const p = s.pickups[y][x], tl = s.tiles[y][x];
+              const k = p && (want as string[]).includes(p) ? (p as Card) : tl === 'crumble' && want.includes('crumble') ? 'crumble' : isPad(tl) && want.includes('pad') ? 'pad' : null;
+              if (k) { r.card = k; break; }
+            }
+          }
+          if (!r.card && want.includes('laser') && s.lasers.some((l) => l.y >= y0 + 1 && l.y <= y1)) r.card = 'laser';
           if (r.card) { r.shownCards.push(r.card); live.current.onSeen?.(r.card); }
         }
       }
-      if (r.world) setIntensity(s.status === 'playing' ? Math.max(surgeOf(s), bursting(s) || burstWarning(s) ? 1 : 0) : 0);
+      if (r.world) setIntensity(s.status === 'playing' ? Math.max(surgeOf(s), s.endless?.flood || bursting(s) || burstWarning(s) ? 1 : 0) : 0);
       // Path Beacon: work the route out again each time you come to a stop, or the maze grows
       if (r.world && guiding(s)) {
         const at = `${s.player.x},${s.player.y},${r.world.chunks}`;
@@ -472,7 +542,7 @@ export default function GameScreen(props: Props) {
       const r = rt.current;
       if (e.key === 'Escape' || e.key === 'p') { setPaused(!r.paused); return; }
       if (r.card) { e.preventDefault(); dismissCard(); return; }
-      if (r.paused) return;
+      if (r.paused || (r.resume > 0 && !map[e.key])) return;
       if (map[e.key]) { e.preventDefault(); swipe(r.s, map[e.key]); }
       if (e.key === 'r' && r.phase === 'over') restart();
     };
@@ -482,7 +552,7 @@ export default function GameScreen(props: Props) {
 
   const share = useCallback(async () => {
     const r = rt.current;
-    const msg = `I climbed ${r.s.endless?.height ?? 0} m and scored ${fmt(r.score?.score ?? 0)} in Glyph Dash! Can you outrun the Surge? ${SHARE_URL}`;
+    const msg = `I climbed ${r.s.endless?.height ?? 0} m and scored ${fmt(r.score?.score ?? 0)} in Glyph Dash${live.current.day ? `'s Daily Climb (${live.current.day}), same maze for everyone` : ''}! Can you outrun the Surge? ${SHARE_URL}`;
     try {
       if (Platform.OS !== 'web') { await Share.share({ message: msg }); return; }
       const nav = navigator as Navigator & { share?: (d: { text: string }) => Promise<void> };
@@ -510,7 +580,13 @@ export default function GameScreen(props: Props) {
   const isBest = finalScore > runBest && finalScore > 0;
   const ui = frame.ui!;
   const tip = ui.tip && ui.tip.t0 >= 0 && status === 'playing' ? TIPS[ui.tip.i] : null;
-  const card = ui.card ? POWER_INFO[ui.card] : null;
+  const card = ui.card ? CARDS[ui.card] : null;
+  const death = DEATHS[s.cause ?? 'spike'];
+  const bars = en ? [
+    shielded(s) && { label: 'IMMORTAL', left: shieldLeft(s), total: Math.max(s.shieldTime, shieldLeft(s)), color: FRUIT_COLOR },
+    inStasis(s) && { label: 'FROZEN', left: stasisLeft(s), total: s.stasisTime, color: C.stasis },
+    guiding(s) && { label: 'PATH', left: guideLeft(s), total: s.guideTime, color: BEACON_COLOR },
+  ].filter((b) => !!b) : [];
 
   return (
     <View style={[styles.root, NO_BROWSER_GESTURES, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
@@ -573,18 +649,19 @@ export default function GameScreen(props: Props) {
         }}
       >
         <GameBoard ref={board} frame={frame} size={size} pal={pal} />
-        {en && shielded(s) && <PowerBar label="IMMORTAL" left={shieldLeft(s)} total={Math.max(s.shieldTime, shieldLeft(s))} color={FRUIT_COLOR} clock={frame.clock} row={0} />}
-        {en && guiding(s) && <PowerBar label="PATH" left={guideLeft(s)} total={s.guideTime} color={BEACON_COLOR} clock={frame.clock} row={shielded(s) ? 1 : 0} />}
+        {bars.map((b, i) => <PowerBar key={b.label} {...b} clock={frame.clock} row={i} />)}
+        {en?.flood && status === 'playing' && <FloodMeter left={en.flood.goal - height} />}
+        {ui.count > 0 && !ui.paused && <View style={styles.cardWrap} pointerEvents="none"><Text style={[styles.count, { textShadowColor: pal.edge }]}>{ui.count}</Text></View>}
         {tip && <Tip text={ui.tip!.i === 0 ? `SWIPE ${ui.tip!.dir} TO SLIDE` : tip.text} sub={tip.sub} way={ui.tip!.i === 0 ? ui.tip!.dir : null} clock={frame.clock} accent={pal.edge} />}
         {card && (
           <View style={styles.cardWrap} pointerEvents="none">
             <View style={[styles.card, { borderColor: card.color, boxShadow: `0 0 30px ${card.color}`, maxWidth: 330 }]}>
-              <Text style={[styles.sub, { color: C.dim }]}>NEW POWER-UP!</Text>
+              <Text style={[styles.sub, { color: C.dim }]}>{card.kind}</Text>
               <View style={{ width: 90, height: 90 }}>
-                {ui.card === 'fruit' ? <Berry cx={45} cy={45} size={110} /> : <Beacon cx={45} cy={45} size={110} />}
+                <CardArt card={ui.card!} />
               </View>
               <Text style={[styles.cardTitle, { color: card.color, textShadowColor: card.color }]}>{card.title}</Text>
-              <Text style={[styles.sub, { textAlign: 'center', marginTop: 6 }]}>{card.text(ui.card === 'fruit' ? s.shieldTime : s.guideTime)}</Text>
+              <Text style={[styles.sub, { textAlign: 'center', marginTop: 6 }]}>{card.text({ fruit: s.shieldTime, beacon: s.guideTime, stasis: s.stasisTime })}</Text>
               <Text style={[styles.sub, { textAlign: 'center', color: C.dim, fontSize: 11 }]}>{card.sub}</Text>
               <Text style={[styles.sub, { marginTop: 14, opacity: 0.85 }]}>TAP TO GO</Text>
             </View>
@@ -611,15 +688,16 @@ export default function GameScreen(props: Props) {
               <Toggle label="SOUND" on={settings.sound} onPress={() => onSetting('sound')} />
               <Toggle label="MUSIC" on={settings.music} onPress={() => onSetting('music')} />
               <Toggle label="VIBRATION" on={settings.haptics} onPress={() => onSetting('haptics')} />
+              <Toggle label="LESS FLASHING" on={settings.calm} onPress={() => onSetting('calm')} />
             </View>
           )}
-          <Btn label="QUIT TO MENU" color={C.panel} outline onPress={onExit} />
+          <Btn label="END RUN" color={C.panel} outline onPress={quit} />
         </Overlay>
       )}
 
       {en && ui.phase === 'revive' && (
         <Overlay color={FRUIT_COLOR}>
-          <Text style={[styles.title, { color: C.spike }]}>{en.killer === 'serpent' ? 'CAUGHT!' : 'ZAPPED!'}</Text>
+          <Text style={[styles.title, { color: C.spike }]}>{death.title}</Text>
           <Text style={styles.sub}>KEEP CLIMBING FROM HERE?</Text>
           <View style={[styles.progressBar, { width: 220, marginTop: 10, marginBottom: 0 }]}>
             <View style={[styles.progressFill, { backgroundColor: FRUIT_COLOR, width: `${Math.max(0, 1 - (frame.clock - ui.reviveAt) / REVIVE_WAIT) * 100}%` }]} />
@@ -632,20 +710,25 @@ export default function GameScreen(props: Props) {
 
       {en && ui.phase === 'over' && (
         <Overlay color={pal.edge}>
-          <Text style={[styles.title, { color: C.spike }]}>{en.killer === 'serpent' ? 'CAUGHT!' : status === 'won' ? 'SUMMIT!' : 'ZAPPED!'}</Text>
-          <Text style={styles.sub}>{en.killer === 'serpent' ? 'THE SURGE GOT YOU' : en.killer === 'wisp' ? 'A WISP GOT YOU' : ''}</Text>
+          <Text style={[styles.title, { color: C.spike }]}>{status === 'won' ? 'SUMMIT!' : death.title}</Text>
+          <Text style={styles.sub}>{status === 'won' ? 'YOU BEAT THE WHOLE MAZE' : death.what}</Text>
           <FinalScore score={finalScore} age={Math.max(0, frame.overAge - 0.3)} isBest={isBest} clock={frame.clock} />
           <Text style={styles.sub}>{height} M{height > bestHeight && bestHeight > 0 ? '  (HIGHEST YET!)' : ''}   •   {s.dots} dots{s.coins ? `   •   +${s.coins} coin${s.coins > 1 ? 's' : ''}` : ''}</Text>
-          <Text style={[styles.sub, { color: C.dim }]}>{isBest ? (runBest ? `PREVIOUS BEST ${fmt(runBest)}` : 'FIRST RUN!') : `HIGH SCORE ${fmt(runBest)}`}</Text>
+          <Text style={[styles.sub, { color: C.dim }]}>{isBest ? (runBest ? `PREVIOUS BEST ${fmt(runBest)}` : props.day ? 'FIRST TRY TODAY!' : 'FIRST RUN!') : `${props.day ? 'TODAY\'S BEST' : 'HIGH SCORE'} ${fmt(runBest)}`}</Text>
           {ui.result && (
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 8 }}>
               <View style={styles.coin} />
               <Text style={[styles.sub, { color: C.coin, fontSize: 16 }]}>+{ui.result.earned} COINS</Text>
             </View>
           )}
+          {ui.result?.awards.slice(0, 2).map((a) => (
+            <Text key={a.id} style={[styles.sub, { color: C.star, fontSize: 11, textAlign: 'center' }]}>★ AWARD: {a.name}  (+{a.reward} TO CLAIM)</Text>
+          ))}
+          {(ui.result?.awards.length ?? 0) > 2 && <Text style={[styles.sub, { color: C.star, fontSize: 11 }]}>AND {ui.result!.awards.length - 2} MORE</Text>}
           {ui.result?.done.map((m) => (
             <Text key={m.id} style={[styles.sub, { color: C.exit, fontSize: 11, textAlign: 'center' }]}>✓ MISSION: {m.text}  (+{m.reward} TO CLAIM)</Text>
           ))}
+          {status !== 'won' && <Text style={[styles.sub, { color: C.dim, fontSize: 10, textAlign: 'center', marginTop: 8 }]}>TIP: {death.tip}</Text>}
           <Btn label="CLIMB AGAIN" color={C.player} onPress={restart} />
           <View style={{ flexDirection: 'row', gap: 10, alignSelf: 'stretch' }}>
             <View style={{ flex: 1 }}><Btn label={copied ? 'COPIED!' : 'SHARE'} color={C.exit} onPress={share} /></View>
@@ -698,6 +781,33 @@ function PowerBar({ label, left, total, color, clock, row }: { label: string; le
       <View style={[styles.progressBar, { flex: 1, marginHorizontal: 0, marginBottom: 0 }]}>
         <View style={[styles.progressFill, { backgroundColor: blink ? '#ffffff' : color, width: `${(left / total) * 100}%`, boxShadow: `0 0 10px ${color}` }]} />
       </View>
+    </View>
+  );
+}
+
+// metres left to climb out of a flood
+function FloodMeter({ left }: { left: number }) {
+  return (
+    <View style={[styles.tipWrap, { bottom: undefined, top: 86 }]} pointerEvents="none">
+      <Text style={[styles.tipText, { textShadowColor: C.spike, backgroundColor: 'rgba(0,0,0,0.6)', paddingHorizontal: 12, paddingVertical: 4 }]}>{Math.max(1, left)} M TO ESCAPE</Text>
+    </View>
+  );
+}
+
+// the picture on a card
+function CardArt({ card }: { card: Card }) {
+  if (card === 'fruit') return <Berry cx={45} cy={45} size={110} />;
+  if (card === 'beacon') return <Beacon cx={45} cy={45} size={110} />;
+  if (card === 'stasis') return <Stasis cx={45} cy={45} size={96} />;
+  if (card === 'laser') return <LaserBeam l={{ x: -0.35, y: 0.5, dx: 1, dy: 0, len: 1.6 }} st={2} size={46} jolt={0.5} />;
+  const color = CARDS[card].color;
+  return (
+    <View style={{ position: 'absolute', left: 13, top: 13, width: 64, height: 64, borderRadius: 9, borderWidth: 4, borderColor: color, backgroundColor: color + '22', boxShadow: `0 0 18px ${color}`, alignItems: 'center', justifyContent: 'center' }}>
+      {card === 'pad' ? (
+        [0, 1].map((i) => <View key={i} style={{ position: 'absolute', top: 18 + i * 14, width: 22, height: 22, borderTopWidth: 6, borderLeftWidth: 6, borderColor: '#ffffff', transform: [{ rotate: '45deg' }] }} />)
+      ) : (
+        [[-10, -12, 45], [9, 2, -20], [-6, 14, 110]].map(([x, y, a]) => <View key={a} style={{ position: 'absolute', width: 28, height: 4, backgroundColor: '#ffe0a0', transform: [{ translateX: x }, { translateY: y }, { rotate: `${a}deg` }] }} />)
+      )}
     </View>
   );
 }
@@ -769,7 +879,7 @@ const styles = StyleSheet.create({
   shieldRow: { position: 'absolute', left: 24, right: 24, bottom: 10, flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: 'rgba(0,0,0,0.6)', paddingHorizontal: 10, paddingVertical: 6 },
   shieldText: { color: '#ffffff', fontSize: 13, fontWeight: '900', letterSpacing: 2, textShadowRadius: 10, minWidth: 118 },
   cardWrap: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.7)', alignItems: 'center', justifyContent: 'center', padding: 20 },
-  cardTitle: { fontSize: 30, fontWeight: '900', letterSpacing: 3, textShadowRadius: 14 },
+  cardTitle: { textAlign: 'center', fontSize: 28, fontWeight: '900', letterSpacing: 3, textShadowRadius: 14 },
   tipWrap: { position: 'absolute', left: 16, right: 16, bottom: '22%', alignItems: 'center' },
   tipBox: { backgroundColor: 'rgba(0,0,0,0.75)', borderWidth: 2, paddingHorizontal: 16, paddingVertical: 10, alignItems: 'center' },
   tipText: { color: '#ffffff', fontSize: 18, fontWeight: '900', letterSpacing: 2, textShadowRadius: 12, textAlign: 'center' },
@@ -782,6 +892,7 @@ const styles = StyleSheet.create({
   overlay: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.75)', alignItems: 'center', justifyContent: 'center' },
   card: { backgroundColor: C.panel, borderWidth: 3, borderColor: C.wallEdge, padding: 24, alignItems: 'center', minWidth: 280 },
   title: { fontSize: 40, fontWeight: '900', letterSpacing: 4 },
+  count: { color: '#ffffff', fontSize: 110, fontWeight: '900', textShadowRadius: 26 },
   bigNum: { color: C.text, fontSize: 48, fontWeight: '900', letterSpacing: 2, textShadowRadius: 16, marginVertical: 6 },
   hudCount: { color: C.text, fontSize: 16, fontWeight: '900' },
   sub: { color: C.text, fontSize: 13, fontWeight: '800', letterSpacing: 2, marginVertical: 2 },

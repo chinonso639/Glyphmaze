@@ -6,10 +6,11 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Star } from './Board';
 import { BANK } from './chunkbank';
 import { CHUNK_H, WORLD_W } from './chunkspec';
-import { Toggle } from './GameScreen';
+import { Settings, Toggle } from './GameScreen';
+import { AWARDS, Award, awardDone } from './awards';
 import { fmt } from './hype';
 import { LEVELS } from './levels';
-import { Mission, isDone, missionsFor } from './missions';
+import { Mission, isDone, missionsFor, today } from './missions';
 import { skinById, skinLook } from './skins';
 import { Progress } from './storage';
 import { C, paletteFor } from './theme';
@@ -18,14 +19,14 @@ import { C, paletteFor } from './theme';
 // Set this to true to bring the STAGES tile (stage list, stars) back.
 export const SHOW_STAGES = false;
 
-type Settings = { sound: boolean; music: boolean; haptics: boolean };
 type Props = {
   progress: Progress; settings: Settings; onSetting: (k: keyof Settings) => void;
   onPlay: (index: number) => void; onEndless: () => void; onShop: () => void; onClaim: (m: Mission) => void; onReset: () => void;
+  onDaily: () => void; onAward: (a: Award) => void;
 };
-type Sheet = 'missions' | 'settings' | 'stages' | null;
+type Sheet = 'missions' | 'awards' | 'settings' | 'stages' | null;
 
-export default function MenuScreen({ progress, settings, onSetting, onPlay, onEndless, onShop, onClaim, onReset }: Props) {
+export default function MenuScreen({ progress, settings, onSetting, onPlay, onEndless, onShop, onClaim, onReset, onDaily, onAward }: Props) {
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const [t, setT] = useState(0);
@@ -38,6 +39,9 @@ export default function MenuScreen({ progress, settings, onSetting, onPlay, onEn
   const ms = missionsFor(progress.missions);
   const toClaim = ms.list.filter((m) => isDone(ms, m) && !ms.claimed.includes(m.id)).length;
   const doneCount = ms.list.filter((m) => isDone(ms, m)).length;
+  const won = AWARDS.filter((a) => awardDone(progress.totals, a)).length, awardsToClaim = AWARDS.filter((a) => awardDone(progress.totals, a) && !progress.awards?.includes(a.id)).length;
+  const daily = progress.daily?.day === today() ? progress.daily : null;
+  const short = height < 720; // small phones: tighten everything up
   const skin = skinLook(skinById(progress.skin), clock);
   const pulse = 1 + 0.035 * Math.sin(clock * 4);
   const W = Math.min(width, 440) - 40;
@@ -66,8 +70,8 @@ export default function MenuScreen({ progress, settings, onSetting, onPlay, onEn
             <View style={[styles.eye, { backgroundColor: skin.eye }]} />
             <View style={[styles.eye, { backgroundColor: skin.eye }]} />
           </View>
-          <Text style={styles.logo}>GLYPH</Text>
-          <Text style={[styles.logo, styles.logoDash]}>DASH</Text>
+          <Text style={[styles.logo, short && styles.logoShort]}>GLYPH</Text>
+          <Text style={[styles.logo, styles.logoDash, short && styles.logoShort]}>DASH</Text>
           <Text style={styles.tag}>SWIPE • SLIDE • SURVIVE</Text>
         </View>
 
@@ -83,14 +87,24 @@ export default function MenuScreen({ progress, settings, onSetting, onPlay, onEn
             <View style={styles.playArrow} />
             <Text style={styles.playText}>PLAY</Text>
           </Pressable>
-          <View style={{ flexDirection: 'row', gap: 12 }}>
-            <Tile label="SHOP" sub="SKINS · UPGRADES" color={C.coin} onPress={onShop}>
+          <Pressable onPress={onDaily} style={({ pressed }) => [styles.daily, pressed && { transform: [{ scale: 0.97 }] }]}>
+            <View>
+              <Text style={styles.dailyText}>DAILY CLIMB</Text>
+              <Text style={styles.tileSub}>{'TODAY\'S MAZE, SAME FOR ALL'}</Text>
+            </View>
+            <Text style={[styles.dailyText, { color: daily ? C.star : C.text, fontSize: 14 }]}>{daily ? fmt(daily.score) : 'NEW!'}</Text>
+          </Pressable>
+          <View style={{ flexDirection: 'row', gap: 10 }}>
+            <Tile label="SHOP" sub="POWER & SKINS" color={C.coin} onPress={onShop}>
               <View style={[styles.miniGlyph, { backgroundColor: skin.body, borderColor: skin.dark }]} />
             </Tile>
             <Tile label="MISSIONS" sub={`${doneCount}/${ms.list.length} DONE TODAY`} color={C.exit} onPress={() => setSheet('missions')} badge={toClaim}>
               <View style={{ flexDirection: 'row', gap: 3 }}>
                 {ms.list.map((m) => <View key={m.id} style={[styles.missionPip, isDone(ms, m) && { backgroundColor: C.exit }]} />)}
               </View>
+            </Tile>
+            <Tile label="AWARDS" sub={`${won}/${AWARDS.length} EARNED`} color={C.star} onPress={() => setSheet('awards')} badge={awardsToClaim}>
+              <View style={{ width: 22, height: 22 }}><Star cx={11} cy={11} size={26} /></View>
             </Tile>
             {SHOW_STAGES && <Tile label="STAGES" sub={`${progress.unlocked + 1}/${LEVELS.length}`} color={C.wallEdge} onPress={() => setSheet('stages')} />}
           </View>
@@ -101,15 +115,17 @@ export default function MenuScreen({ progress, settings, onSetting, onPlay, onEn
         <Pressable style={styles.backdrop} onPress={() => setSheet(null)}>
           <Pressable style={[styles.sheet, { width: W + 10, paddingBottom: insets.bottom + 18 }]} onPress={() => {}}>
             <View style={styles.sheetHead}>
-              <Text style={styles.sheetTitle}>{sheet === 'missions' ? 'DAILY MISSIONS' : sheet === 'settings' ? 'SETTINGS' : 'STAGES'}</Text>
+              <Text style={styles.sheetTitle}>{sheet === 'missions' ? 'DAILY MISSIONS' : sheet === 'awards' ? 'AWARDS' : sheet === 'settings' ? 'SETTINGS' : 'STAGES'}</Text>
               <Pressable onPress={() => setSheet(null)} hitSlop={10} style={styles.close}><Text style={styles.closeText}>✕</Text></Pressable>
             </View>
             {sheet === 'missions' && <Missions progress={progress} onClaim={onClaim} />}
+            {sheet === 'awards' && <Awards progress={progress} onAward={onAward} />}
             {sheet === 'settings' && (
               <View>
                 <Toggle label="SOUND" on={settings.sound} onPress={() => onSetting('sound')} />
                 <Toggle label="MUSIC" on={settings.music} onPress={() => onSetting('music')} />
                 <Toggle label="VIBRATION" on={settings.haptics} onPress={() => onSetting('haptics')} />
+                <Toggle label="LESS FLASHING" on={settings.calm} onPress={() => onSetting('calm')} />
                 <Pressable onPress={onReset} style={styles.reset}>
                   <Text style={styles.resetText}>{SHOW_STAGES ? 'RESET PROGRESS' : 'RESET BEST SCORE'}</Text>
                 </Pressable>
@@ -227,6 +243,34 @@ function Missions({ progress, onClaim }: { progress: Progress; onClaim: (m: Miss
   );
 }
 
+// lifetime awards: ready to claim first, then the ones still to earn, then the claimed ones
+function Awards({ progress, onAward }: { progress: Progress; onAward: (a: Award) => void }) {
+  const rank = (a: Award) => (progress.awards?.includes(a.id) ? 2 : awardDone(progress.totals, a) ? 0 : 1);
+  return (
+    <ScrollView style={{ maxHeight: 440 }} showsVerticalScrollIndicator={false}>
+      {[...AWARDS].sort((a, b) => rank(a) - rank(b)).map((a) => {
+        const got = Math.min(a.goal, progress.totals?.[a.key] ?? 0), r = rank(a);
+        return (
+          <View key={a.id} style={[styles.mission, r === 0 && { borderColor: C.star, boxShadow: `0 0 12px ${C.star}` }, r === 2 && { opacity: 0.6 }]}>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.missionText, { color: r === 1 ? C.text : C.star }]}>{a.name}</Text>
+              <Text style={[styles.missionSub, { marginTop: 2 }]}>{a.text}</Text>
+              {r !== 2 && <View style={styles.missionBar}><View style={{ width: `${(got / a.goal) * 100}%`, height: '100%', backgroundColor: r === 0 ? C.star : C.wallEdge }} /></View>}
+              {r === 1 && <Text style={styles.missionSub}>{fmt(got)} / {fmt(a.goal)}</Text>}
+            </View>
+            {r === 2 ? <Text style={[styles.missionSub, { color: C.star, fontSize: 13 }]}>✓</Text> : (
+              <Pressable disabled={r !== 0} onPress={() => onAward(a)} style={[styles.claim, r === 0 ? { backgroundColor: C.coin, borderColor: C.coin } : null]}>
+                <View style={[styles.coin, { width: 11, height: 11, borderWidth: 1.5 }]} />
+                <Text style={[styles.claimText, { color: r === 0 ? C.bg : C.coin }]}>{r === 0 ? `CLAIM ${a.reward}` : a.reward}</Text>
+              </Pressable>
+            )}
+          </View>
+        );
+      })}
+    </ScrollView>
+  );
+}
+
 // the hand-made stages (hidden while SHOW_STAGES is false)
 function Stages({ progress, onPlay }: { progress: Progress; onPlay: (i: number) => void }) {
   return (
@@ -272,9 +316,12 @@ const styles = StyleSheet.create({
   play: { height: 74, backgroundColor: C.player, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 14, borderBottomWidth: 6, borderColor: C.playerDark, boxShadow: `0 0 28px ${C.player}` },
   playArrow: { width: 0, height: 0, borderTopWidth: 13, borderBottomWidth: 13, borderLeftWidth: 20, borderTopColor: 'transparent', borderBottomColor: 'transparent', borderLeftColor: C.bg },
   playText: { color: C.bg, fontSize: 30, fontWeight: '900', letterSpacing: 8 },
+  logoShort: { fontSize: 46, lineHeight: 50 },
+  daily: { height: 56, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, backgroundColor: 'rgba(0,0,0,0.75)', borderWidth: 2, borderColor: '#b77bff', boxShadow: '0 0 12px #b77bff55' },
+  dailyText: { color: '#cda6ff', fontSize: 17, fontWeight: '900', letterSpacing: 3 },
   tile: { flex: 1, height: 96, backgroundColor: 'rgba(0,0,0,0.75)', borderWidth: 2, alignItems: 'center', justifyContent: 'center', gap: 4 },
-  tileLabel: { fontSize: 17, fontWeight: '900', letterSpacing: 3 },
-  tileSub: { color: C.dim, fontSize: 9, fontWeight: '800', letterSpacing: 1.5 },
+  tileLabel: { fontSize: 14, fontWeight: '900', letterSpacing: 1.5 },
+  tileSub: { color: '#86a3b5', fontSize: 9, fontWeight: '800', letterSpacing: 1 },
   miniGlyph: { width: 20, height: 20, borderRadius: 4, borderBottomWidth: 3 },
   missionPip: { width: 14, height: 14, borderWidth: 2, borderColor: C.exit },
   badge: { position: 'absolute', top: -9, right: -9, minWidth: 24, height: 24, borderRadius: 12, backgroundColor: C.spike, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6, boxShadow: `0 0 10px ${C.spike}` },

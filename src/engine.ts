@@ -9,7 +9,7 @@ export const DIRS: Record<'up' | 'down' | 'left' | 'right', Dir> = {
 };
 
 export type Tile = 'wall' | 'floor' | 'spike' | 'pulse' | 'exit' | 'cube' | 'crumble' | 'pit' | 'padu' | 'padd' | 'padl' | 'padr';
-export type Pickup = 'dot' | 'star' | 'coin' | 'fruit' | 'beacon'; // fruit: Volt Berry, beacon: Path Beacon
+export type Pickup = 'dot' | 'star' | 'coin' | 'fruit' | 'beacon' | 'stasis'; // fruit: Volt Berry, beacon: Path Beacon, stasis: Stasis Cell
 
 export type Mover = {
   x: number; // current cell
@@ -26,11 +26,17 @@ export type Cube = { x: number; y: number; lean: number; firedAt: number; limit?
 
 // Things that happened this frame, for sound and visual effects.
 export type GameEvent = {
-  type: 'slide' | 'bump' | 'dot' | 'star' | 'coin' | 'fruit' | 'beacon' | 'unguide' | 'die' | 'win' | 'cube' | 'smash' | 'unshield' | 'surge' | 'crumble' | 'fall' | 'pad';
+  type: 'slide' | 'bump' | 'dot' | 'star' | 'coin' | 'fruit' | 'beacon' | 'unguide' | 'die' | 'win' | 'cube' | 'smash' | 'unshield' | 'surge' | 'crumble' | 'fall' | 'pad' | 'stasis' | 'unstasis' | 'laser' | 'near' | 'flood' | 'escape';
+  n?: number; // coins won ('escape')
   x: number;
   y: number;
   dir?: Dir;
 };
+
+// Laser: an emitter in the wall whose beam fills the open cells in front of it. It charges, then fires.
+export type Laser = { x: number; y: number; dx: number; dy: number; len: number };
+// what killed you, for the results screen
+export type Cause = 'spike' | 'pulse' | 'pit' | 'cube' | 'drone' | 'laser' | 'serpent' | 'wisp' | 'flood';
 
 export type GameState = {
   cols: number;
@@ -41,6 +47,8 @@ export type GameState = {
   queued: Dir | null;
   enemies: Enemy[];
   cubes: Cube[];
+  lasers: Laser[];
+  laserClock: number; // the lasers' own time: stops in stasis, runs fast in a laser storm
   leanLimit: number; // seconds you can rest beside a spike cube
   totalDots: number;
   dots: number;
@@ -51,12 +59,17 @@ export type GameState = {
   guideUntil: number; // game time the Path Beacon's trail fades
   shieldTime: number; // how long a Volt Berry lasts (longer with shop upgrades)
   guideTime: number; // how long a Path Beacon lasts
+  stasisUntil: number; // game time the Stasis Cell wears off
+  stasisTime: number; // how long a Stasis Cell lasts
+  cause: Cause | null;
+  near: boolean; // brushed past a drone during this slide
   status: 'playing' | 'dead' | 'won';
   trail: { x: number; y: number }[];
   pickupVersion: number; // bumps whenever a pickup is taken
   bump: number; // time of last wall hit, for squash effect
   slideFrom: { x: number; y: number } | null; // where the current slide began
   crumbling: { x: number; y: number; at: number }[]; // cracked floor tiles waiting to fall (game time they go)
+  pits: { x: number; y: number; at: number }[]; // fallen floor, and the game time it grows back
   events: GameEvent[];
   endless?: Endless; // only in the endless climb
 };
@@ -74,11 +87,24 @@ export type Endless = {
   startY: number;
   height: number; // best rows climbed
   wispSeed: number;
-  killer?: 'serpent' | 'wisp';
+  mods: Mods; // what the current zone changes
+  flood: { y: number; goal: number; n: number } | null; // the Surge flooding the maze from below; climb to height goal to escape
+  nextFlood: number; // climb height that sets off the next flood
+  floods: number; // floods escaped
+  bonus: number; // coins won from floods
   burstNext: number; // climb height (m) that sets off the next Surge burst
   burstStart: number; // game time the current burst begins (the siren sounds BURST_WARN before)
   burstUntil: number; // game time it ends
 };
+
+// Zone modifiers (see zones.ts)
+export type Mods = { dark?: boolean; swarm?: boolean; frenzy?: boolean; storm?: boolean; gold?: boolean };
+
+// Floods: at these heights the Surge bursts out and rises through the whole maze. Climb FLOOD_CLIMB metres to escape.
+export const FLOOD_CLIMB = 45;
+export const FLOOD_START = 15; // rows below you it begins
+export const floodAfter = (h: number) => (h < 500 ? 500 : h < 1000 ? 1000 : h + 500);
+export const floodReward = (n: number) => [50, 100, 250][n] ?? 300;
 
 export const SERPENT_LEN = 14; // body cells drawn behind the head
 export const SERPENT_BITE = 3; // the head and this many cells behind it are deadly; the tail is not
@@ -129,6 +155,31 @@ export const GUIDE_TIME = 12;
 export const guiding = (s: GameState) => s.status === 'playing' && s.time < s.guideUntil;
 export const guideLeft = (s: GameState) => Math.max(0, s.guideUntil - s.time);
 
+// Stasis Cell: the Surge, drones, wisps, lasers and floods freeze for STASIS_TIME seconds.
+export const STASIS_TIME = 6;
+export const inStasis = (s: GameState) => s.status === 'playing' && s.time < s.stasisUntil;
+export const stasisLeft = (s: GameState) => Math.max(0, s.stasisUntil - s.time);
+
+export const LASER_PERIOD = 3.4; // seconds: dark, then charging, then firing
+export const LASER_WARN = 1.1;
+export const LASER_FIRE = 0.55;
+// 0 = dark, 0..1 = charging, 2 = firing. Lower lasers go first, so the shots sweep up the maze.
+export function laserState(s: GameState, l: Laser) {
+  const c = (s.laserClock + l.y * 0.14) % LASER_PERIOD, fire = LASER_PERIOD - LASER_FIRE;
+  return c >= fire ? 2 : c >= fire - LASER_WARN ? (c - fire + LASER_WARN) / LASER_WARN : 0;
+}
+export const inBeam = (l: Laser, x: number, y: number) => {
+  const i = (x - l.x) * l.dx + (y - l.y) * l.dy;
+  return i >= 1 && i <= l.len && (l.dx ? y === l.y : x === l.x);
+};
+// the emitters written in a map: '>' '<' fire sideways, 'V' fires down
+export const LASER_DIR: Record<string, Dir> = { '>': DIRS.right, '<': DIRS.left, V: DIRS.down };
+export function makeLaser(s: GameState, x: number, y: number, d: Dir): Laser {
+  let len = 0;
+  while (!isWall(s, x + d.dx * (len + 1), y + d.dy * (len + 1))) len++;
+  return { x, y, dx: d.dx, dy: d.dy, len };
+}
+
 export const PLAYER_SPEED = 20; // cells / second
 export const ENEMY_SPEED = 3.2;
 export const PULSE_PERIOD = 2.4; // seconds; lit for the second half
@@ -140,6 +191,7 @@ export const isPad = (t: Tile) => t in PAD_DIR;
 // Crumbling floor: it cracks as you step on it and drops away CRUMBLE_DELAY seconds later, leaving a pit.
 // A slide crosses it long before then; coming back the same way means falling.
 export const CRUMBLE_DELAY = 0.35;
+export const PIT_HEAL = 6; // seconds before fallen floor grows back, so you can never be stuck for good
 export const crumbleProgress = (s: GameState, x: number, y: number) => {
   const c = s.crumbling.find((n) => n.x === x && n.y === y);
   return c ? 1 - Math.max(0, c.at - s.time) / CRUMBLE_DELAY : 0;
@@ -171,7 +223,7 @@ export function parseLevel(def: LevelDef): GameState {
       let tile: Tile = 'floor';
       let pick: Pickup | null = null;
       switch (ch) {
-        case '#': tile = 'wall'; break;
+        case '#': case '>': case '<': case 'V': tile = 'wall'; break;
         case '.': pick = 'dot'; totalDots++; break;
         case '*': pick = 'star'; break;
         case 'c': pick = 'coin'; break;
@@ -195,11 +247,13 @@ export function parseLevel(def: LevelDef): GameState {
     pickups.push(pr);
   }
 
-  return {
-    cols, rows, tiles, pickups, player, enemies, cubes, leanLimit: def.lean ?? DEFAULT_LEAN, totalDots,
+  const s: GameState = {
+    cols, rows, tiles, pickups, player, enemies, cubes, lasers: [], laserClock: 0, leanLimit: def.lean ?? DEFAULT_LEAN, totalDots,
     queued: null, dots: 0, stars: 0, coins: 0, time: 0, shieldUntil: 0, guideUntil: 0, shieldTime: SHIELD_TIME, guideTime: GUIDE_TIME,
-    status: 'playing', trail: [], pickupVersion: 0, bump: -1, slideFrom: null, crumbling: [], events: [],
+    stasisUntil: 0, stasisTime: STASIS_TIME, cause: null, near: false, status: 'playing', trail: [], pickupVersion: 0, bump: -1, slideFrom: null, crumbling: [], pits: [], events: [],
   };
+  def.map.forEach((r, y) => r.split('').forEach((ch, x) => { if (LASER_DIR[ch]) s.lasers.push(makeLaser(s, x, y, LASER_DIR[ch])); }));
+  return s;
 }
 
 export function isWall(s: GameState, x: number, y: number) {
@@ -243,6 +297,7 @@ function tryStart(s: GameState, dir: Dir) {
   if (isWall(s, p.x + dir.dx, p.y + dir.dy)) return;
   p.dir = dir;
   s.slideFrom = { x: p.x, y: p.y };
+  s.near = false;
   s.events.push({ type: 'slide', x: p.x, y: p.y, dir });
   p.t = 0;
 }
@@ -258,6 +313,7 @@ function enterCell(s: GameState) {
     else if (pick === 'star') s.stars++;
     else if (pick === 'fruit') s.shieldUntil = s.time + s.shieldTime;
     else if (pick === 'beacon') s.guideUntil = s.time + s.guideTime;
+    else if (pick === 'stasis') s.stasisUntil = s.time + s.stasisTime;
     else s.coins++;
   }
   const tile = s.tiles[y][x];
@@ -267,7 +323,9 @@ function enterCell(s: GameState) {
   }
   const pd = PAD_DIR[tile];
   if (pd && s.player.dir) { s.player.dir = pd; s.events.push({ type: 'pad', x, y, dir: pd }); }
-  if (!shielded(s) && (tile === 'spike' || tile === 'pit' || (tile === 'pulse' && pulseLit(s.time)) || nextToFiringCube(s, x, y))) die(s);
+  const cause: Cause | null = shielded(s) ? null
+    : tile === 'spike' ? 'spike' : tile === 'pit' ? 'pit' : tile === 'pulse' && pulseLit(s.time) ? 'pulse' : nextToFiringCube(s, x, y) ? 'cube' : null;
+  if (cause) die(s, cause);
   else if (tile === 'exit') { s.status = 'won'; s.events.push({ type: 'win', x, y }); }
 }
 
@@ -279,7 +337,8 @@ function nextToFiringCube(s: GameState, x: number, y: number) {
   return s.cubes.some((c) => cubeFiring(c, s.time) && adjacent(c, x, y));
 }
 
-function die(s: GameState) {
+function die(s: GameState, cause: Cause) {
+  s.cause = cause;
   s.status = 'dead';
   s.events.push({ type: 'die', x: s.player.x, y: s.player.y });
 }
@@ -295,8 +354,10 @@ export function step(s: GameState, dt: number) {
 }
 
 function stepOnce(s: GameState, dt: number) {
-  const wasShielded = shielded(s), wasGuiding = guiding(s);
+  const wasShielded = shielded(s), wasGuiding = guiding(s), frozen = inStasis(s);
   s.time += dt;
+  if (frozen && !inStasis(s)) s.events.push({ type: 'unstasis', x: s.player.x, y: s.player.y });
+  if (!frozen) s.laserClock += dt * (s.endless?.mods.storm ? 1.5 : 1);
   if (wasShielded && !shielded(s)) s.events.push({ type: 'unshield', x: s.player.x, y: s.player.y });
   if (wasGuiding && !guiding(s)) s.events.push({ type: 'unguide', x: s.player.x, y: s.player.y });
 
@@ -315,6 +376,7 @@ function stepOnce(s: GameState, dt: number) {
       if (s.status !== 'playing') { p.dir = null; p.t = 0; return; }
       if (isWall(s, p.x + p.dir.dx, p.y + p.dir.dy)) {
         s.events.push({ type: 'bump', x: p.x, y: p.y, dir: p.dir });
+        if (s.near) { s.near = false; s.events.push({ type: 'near', x: p.x, y: p.y }); }
         p.dir = null;
         p.t = 0;
         s.bump = s.time;
@@ -330,15 +392,26 @@ function stepOnce(s: GameState, dt: number) {
   if (s.crumbling.length) {
     for (const c of s.crumbling) if (s.time >= c.at) {
       s.tiles[c.y][c.x] = 'pit';
+      s.pits.push({ x: c.x, y: c.y, at: s.time + PIT_HEAL });
       s.events.push({ type: 'fall', x: c.x, y: c.y });
     }
     s.crumbling = s.crumbling.filter((c) => s.tiles[c.y][c.x] === 'crumble');
   }
-  if (!p.dir && s.tiles[p.y][p.x] === 'pit' && !shielded(s)) { die(s); return; }
+  if (s.pits.length && s.time >= s.pits[0].at) {
+    const c = s.pits.shift()!;
+    s.tiles[c.y][c.x] = 'crumble';
+  }
+  if (!p.dir && s.tiles[p.y][p.x] === 'pit' && !shielded(s)) { die(s, 'pit'); return; }
+
+  // lasers: anything in the beam when it fires
+  if (!frozen) for (const l of s.lasers) {
+    if (Math.abs(l.y - p.y) > 24 || laserState(s, l) !== 2 || !inBeam(l, p.x, p.y)) continue;
+    if (!shielded(s)) { die(s, 'laser'); return; }
+  }
 
   // standing on pulse spikes when they light up
   if (!p.dir && s.tiles[p.y][p.x] === 'pulse' && pulseLit(s.time) && !shielded(s)) {
-    die(s);
+    die(s, 'pulse');
     return;
   }
 
@@ -357,12 +430,12 @@ function stepOnce(s: GameState, dt: number) {
     }
   }
   if (!p.dir && nextToFiringCube(s, p.x, p.y) && !shielded(s)) {
-    die(s);
+    die(s, 'cube');
     return;
   }
 
   // --- enemies: patrol back and forth, turning at walls ---
-  for (const e of s.enemies) {
+  if (!frozen) for (const e of s.enemies) {
     if (!e.dir) continue;
     if (isWall(s, e.x + e.dir.dx, e.y + e.dir.dy)) {
       e.dir = { dx: -e.dir.dx, dy: -e.dir.dy };
@@ -381,18 +454,20 @@ function stepOnce(s: GameState, dt: number) {
   }
 
   const pp = moverPos(p);
-  if (s.endless && stepEndless(s, s.endless, dt, pp)) { die(s); return; }
+  const got = s.endless && stepEndless(s, s.endless, frozen ? 0 : dt, pp);
+  if (got) { die(s, got); return; }
 
   // --- collisions ---
   for (const e of s.enemies) {
     const ep = moverPos(e);
+    if (p.dir && !shielded(s) && Math.abs(ep.x - pp.x) < 1.15 && Math.abs(ep.y - pp.y) < 1.15) s.near = true;
     if (Math.abs(ep.x - pp.x) < 0.6 && Math.abs(ep.y - pp.y) < 0.6) {
       if (shielded(s)) { // smash it
         s.enemies = s.enemies.filter((n) => n !== e);
         s.events.push({ type: 'smash', x: Math.round(ep.x), y: Math.round(ep.y) });
         break;
       }
-      die(s);
+      die(s, 'drone');
       return;
     }
   }
@@ -402,9 +477,30 @@ export function starRating(stars: number) {
   return Math.max(0, Math.min(3, stars));
 }
 
-// Moves the serpent and wisps; returns true if one of them got the player.
-function stepEndless(s: GameState, e: Endless, dt: number, pp: { x: number; y: number }) {
+// Moves the serpent, flood and wisps; returns which of them got the player, if any. dt is 0 in stasis.
+function stepEndless(s: GameState, e: Endless, dt: number, pp: { x: number; y: number }): Cause | null {
   e.height = Math.max(e.height, e.startY - s.player.y);
+  if (!e.flood && e.height >= e.nextFlood) {
+    e.flood = { y: s.player.y + FLOOD_START, goal: e.height + FLOOD_CLIMB, n: e.floods };
+    e.nextFlood = floodAfter(e.nextFlood);
+    e.burstUntil = -9;
+    s.events.push({ type: 'flood', x: s.player.x, y: s.player.y });
+  }
+  if (e.flood) {
+    while (e.burstNext <= e.height) e.burstNext += BURST_EVERY; // no sprints during a flood
+    const f = e.flood, gap = f.y - pp.y;
+    f.y -= (2.1 + Math.min(3, f.n) * 0.25 + Math.max(0, gap - FLOOD_START) * 0.5) * dt;
+    if (shielded(s)) f.y = Math.max(f.y, pp.y + 1.5);
+    else if (pp.y > f.y - 0.4) return 'flood';
+    if (e.height >= f.goal) {
+      const coins = floodReward(f.n);
+      e.flood = null;
+      e.floods++;
+      e.bonus += coins;
+      e.serpent.h = e.path.length - 1 - 18; // the Surge pulls itself back together behind you
+      s.events.push({ type: 'escape', x: s.player.x, y: s.player.y, n: coins });
+    }
+  }
   if (e.height >= e.burstNext) {
     e.burstNext += BURST_EVERY;
     e.burstStart = s.time + BURST_WARN;
@@ -412,13 +508,13 @@ function stepEndless(s: GameState, e: Endless, dt: number, pp: { x: number; y: n
     if (s.time >= e.serpent.wake) s.events.push({ type: 'surge', x: s.player.x, y: s.player.y });
   }
   const sp = e.serpent;
-  if (s.time >= sp.wake) {
-    sp.h = Math.min(sp.h + serpentSpeed(e) * (bursting(s) ? BURST_MULT : 1) * dt, e.path.length - 1);
+  if (s.time >= sp.wake && !e.flood) {
+    sp.h = Math.min(sp.h + serpentSpeed(e) * (bursting(s) ? BURST_MULT : 1) * (e.mods.frenzy ? 1.12 : 1) * dt, e.path.length - 1);
     // while you're immortal it can't reach you: it hangs back just behind
     if (shielded(s)) sp.h = Math.min(sp.h, e.path.length - 1 - (SERPENT_BITE + 1.5));
     else for (let i = 0; i <= SERPENT_BITE; i += 0.5) {
       const q = pathPos(e, sp.h - i);
-      if (Math.abs(q.x - pp.x) < 0.65 && Math.abs(q.y - pp.y) < 0.65) { e.killer = 'serpent'; return true; }
+      if (Math.abs(q.x - pp.x) < 0.65 && Math.abs(q.y - pp.y) < 0.65) return 'serpent';
     }
   }
   // wisps drift straight through the rock toward you, then fade away
@@ -428,7 +524,7 @@ function stepEndless(s: GameState, e: Endless, dt: number, pp: { x: number; y: n
     const side = r(1) < 0.5 ? -1 : 1;
     // they drift in from the left or right edge, around your height
     e.wisps.push({ x: side < 0 ? -1.5 : s.cols + 0.5, y: Math.min(s.rows - 2, s.player.y - 3 + Math.floor(r(2) * 7)), born: s.time, seed: e.wispSeed });
-    e.nextWisp = s.time + Math.max(4.5, 17 - e.height / 45) + r(3) * 3.5;
+    e.nextWisp = s.time + (Math.max(4.5, 17 - e.height / 45) + r(3) * 3.5) * (e.mods.swarm ? 0.5 : 1);
   }
   e.wisps = e.wisps.filter((w) => s.time - w.born < WISP_LIFE);
   for (const w of e.wisps) {
@@ -437,11 +533,11 @@ function stepEndless(s: GameState, e: Endless, dt: number, pp: { x: number; y: n
     w.x += (dx / d) * WISP_SPEED * dt;
     w.y += (dy / d) * WISP_SPEED * dt;
     if (wispAlpha(w, s.time) >= 1 && Math.abs(dx) < 0.55 && Math.abs(dy) < 0.55) {
-      if (!shielded(s)) { e.killer = 'wisp'; return true; }
+      if (!shielded(s)) return 'wisp';
       w.born = s.time - WISP_LIFE; // it bursts
       s.events.push({ type: 'smash', x: Math.round(w.x), y: Math.round(w.y) });
     }
   }
   e.wisps = e.wisps.filter((w) => s.time - w.born < WISP_LIFE);
-  return false;
+  return null;
 }

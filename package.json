@@ -1,6 +1,6 @@
 {
   "name": "glyph-dash",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "main": "index.ts",
   "dependencies": {
     "@expo/metro-runtime": "~58.0.19",
@@ -30,7 +30,9 @@
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web",
-    "lint": "expo lint"
+    "lint": "expo lint",
+    "test": "node --import ./scripts/ts-resolve.mjs --experimental-strip-types --no-warnings scripts/test-engine.ts && node --import ./scripts/ts-resolve.mjs --experimental-strip-types --no-warnings scripts/check-bank.ts",
+    "bot": "node --import ./scripts/ts-resolve.mjs --experimental-strip-types --no-warnings scripts/endless-bot.ts"
   },
   "private": true
 }

@@ -2,13 +2,18 @@
 import type { GameState } from './engine';
 import type { Stop } from './guide';
 import type { Skin } from './skins';
+import type { Award } from './awards';
 import type { Mission } from './missions';
 import type { Score } from './hype';
 
+// things explained with a card the first time they come into view
+export type Card = 'fruit' | 'beacon' | 'stasis' | 'crumble' | 'pad' | 'laser';
+
 // the game screen's own state, for its overlays (pause, power-up card, tutorial tip, revive, results)
 export type FrameUi = {
-  paused: boolean; card: 'fruit' | 'beacon' | null; tip: { i: number; t0: number; dir: 'UP' | 'LEFT' | 'RIGHT' | 'DOWN' } | null;
-  phase: 'playing' | 'revive' | 'over'; reviveAt: number; result: { earned: number; done: Mission[] } | null;
+  paused: boolean; card: Card | null; tip: { i: number; t0: number; dir: 'UP' | 'LEFT' | 'RIGHT' | 'DOWN' } | null;
+  phase: 'playing' | 'revive' | 'over'; reviveAt: number; result: { earned: number; done: Mission[]; awards: Award[] } | null;
+  count: number; // the 3-2-1 after a pause (0 = not counting)
 };
 
 // ---------- effects shared by the game loop and both renderers ----------
@@ -50,12 +55,14 @@ export type Frame = {
   overAge: number;
   guide: Stop[] | null; // Path Beacon trail: the stops of the route up, from the player
   skin: Skin;
+  best: { y: number; h: number } | null; // the row of your best height so far, to draw a line across
   dark: number; // 0..1: how dark the maze is (dark zones)
   ui?: FrameUi;
 };
 
-// how close the serpent is: 0 = far behind, 1 = on your tail
+// how close the serpent (or the flood) is: 0 = far behind, 1 = on your tail
 export function surgeOf(s: GameState) {
   const e = s.endless;
+  if (e?.flood) return Math.max(0, Math.min(1, 1 - (e.flood.y - s.player.y - 2) / 14));
   return e && s.time >= e.serpent.wake ? Math.max(0, Math.min(1, 1 - (e.path.length - 1 - e.serpent.h - 2) / 24)) : 0;
 }

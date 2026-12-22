@@ -206,6 +206,33 @@ export function makeChunk(sp: Spec, sx: number, R: () => number): string[] | nul
     if (placed < Math.min(sp.pads, 1)) return null;
   }
 
+  // lasers: an emitter in the wall whose beam fills a stretch of maze in front of it. Never beside a
+  // spike cube's resting spots (you can't wait there), nor over the start or the exit shaft.
+  if (sp.lasers > 0) {
+    const cand: [number, number, string][] = [];
+    for (let y = 3; y < H - 4; y++) for (let x = 0; x < W; x++) {
+      if (map[y][x] !== '#') continue;
+      for (const [ch, dx, dy] of [['>', 1, 0], ['<', -1, 0], ['V', 0, 1]] as const) {
+        let n = 0;
+        while (map[y + dy * (n + 1)]?.[x + dx * (n + 1)] !== undefined && !'#B><V'.includes(map[y + dy * (n + 1)][x + dx * (n + 1)])) n++;
+        if (n >= 3 && y + dy * n < H - 3) cand.push([x, y, ch]);
+      }
+    }
+    let placed = 0;
+    const used = new Set<string>();
+    for (const [x, y, ch] of cand.sort(() => R() - 0.5)) {
+      if (placed >= sp.lasers) break;
+      const line = ch === 'V' ? `x${x}` : `y${y}`;
+      if (used.has(line)) continue;
+      const next = map.slice();
+      next[y] = next[y].slice(0, x) + ch + next[y].slice(x + 1);
+      const a2 = analyse(next);
+      if (a2.squeezes.length || a2.cubeTiming.length || a2.beamTraps.length) continue;
+      map = next; placed++; used.add(line);
+    }
+    if (placed < 1) return null;
+  }
+
   // a coin now and then, on a dot you have to go out of your way for
   if (R() < 0.6) {
     const dotCells: P[] = [];

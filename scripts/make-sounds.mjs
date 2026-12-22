@@ -123,3 +123,12 @@ wav('danger', LOOP, (t, k, osc) => {
   return crush(hat + siren + snare, 10);
 });
 console.log('sounds written');
+// (new sounds go at the end: the noise is one seeded stream, so adding one higher up changes every file after it)
+// laser: a short hard-edged beam shot
+wav('laser', 0.28, (t, k, osc) => crush(0.5 * saw(osc(900 * Math.pow(0.45, k), 0)) + 0.3 * sq(osc(225, 1)) + 0.25 * crackle(0.3), 8) * Math.pow(1 - k, 1.3) * 0.45);
+// freeze: a glassy falling shimmer
+wav('freeze', 0.8, (t, k, osc) => {
+  const notes = [2637, 2093, 1760, 1319, 1047, 784];
+  const f = notes[Math.min(5, Math.floor(k * 8))];
+  return (0.4 * Math.sin(osc(f) * Math.PI * 2) + 0.2 * Math.sin(osc(f * 2.01, 1) * Math.PI * 2) + 0.05 * crackle(0.05)) * Math.min(1, (1 - k) * 2) * 0.6;
+});

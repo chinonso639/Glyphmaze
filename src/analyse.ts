@@ -2,7 +2,7 @@
 // generator: which dots can be collected, dead-end traps, drones blocking corridors,
 // and spike-cube squeezes. Ignores timing; the hazards it rejects are the ones that
 // no amount of good timing gets you past.
-import { parseLevel, isWall, isPad, slideCells, DIRS } from './engine';
+import { parseLevel, isWall, inBeam, isPad, slideCells, DIRS } from './engine';
 
 export function analyse(map: string[]) {
   const s = parseLevel({ name: '', map });
@@ -80,6 +80,15 @@ export function analyse(map: string[]) {
       }
     }
   }
+  // Resting in a laser's line: you must be able to leave at once, by a way with no pulse spikes or drones to wait for
+  const beamTraps: string[] = [];
+  for (const k of seen) {
+    const [x, y] = k.split(',').map(Number);
+    if (!good.has(k) || !s.lasers.some((l) => inBeam(l, x, y))) continue;
+    if (!slides.some((sl) => sl.from === k && good.has(sl.to) && sl.cells.every((c) => !patrol.has(c) && s.tiles[+c.split(',')[1]][+c.split(',')[0]] !== 'pulse'))) beamTraps.push(k);
+  }
+  // laser beams need timing too
+  for (const l of s.lasers) for (let i = 1; i <= l.len; i++) patrol.add(key(l.x + l.dx * i, l.y + l.dy * i));
   const squeezes: string[] = [];
   const cubeTiming: string[] = [];
   for (const k of seen) {
@@ -103,7 +112,7 @@ export function analyse(map: string[]) {
     const onward = slides.some((o) => o.from === sl.to && good.has(o.to) && !(o.dx === -sl.dx && o.dy === -sl.dy));
     if (!onward) deadEnds.add(sl.to);
   }
-  return { loops, padProblems, badDots, badPickups, traps, blockers, squeezes, cubeTiming, deadEnds: [...deadEnds], winnable: good.has(start) };
+  return { beamTraps, loops, padProblems, badDots, badPickups, traps, blockers, squeezes, cubeTiming, deadEnds: [...deadEnds], winnable: good.has(start) };
 }
 
 // Crumbling floor ('k'): a tile you cross once. It drops away behind you, so a slide that comes back

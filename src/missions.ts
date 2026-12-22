@@ -1,6 +1,6 @@
 // Daily missions: three goals picked for each day, each paying coins once done.
-export type RunStats = { height: number; score: number; dots: number; fruits: number; beacons: number; smashes: number; maxCombo: number; coins: number };
-type Kind = 'height' | 'score' | 'combo' | 'dots' | 'fruits' | 'beacons' | 'smashes' | 'runs' | 'coins';
+export type RunStats = { height: number; score: number; dots: number; fruits: number; beacons: number; smashes: number; stasis: number; nears: number; floods: number; bonus: number; maxCombo: number; coins: number };
+type Kind = 'height' | 'score' | 'combo' | 'dots' | 'fruits' | 'beacons' | 'smashes' | 'stasis' | 'nears' | 'floods' | 'runs' | 'coins';
 export type Mission = { id: string; kind: Kind; goal: number; reward: number; text: string; single: boolean }; // single: in one run; else added up over the day
 export type MissionState = { day: string; list: Mission[]; progress: Record<string, number>; claimed: string[] };
 
@@ -17,6 +17,9 @@ const POOL: Omit<Mission, 'id'>[] = [
   { kind: 'fruits', goal: 3, reward: 50, text: 'EAT 3 VOLT BERRIES', single: false },
   { kind: 'beacons', goal: 2, reward: 50, text: 'EAT 2 PATH BEACONS', single: false },
   { kind: 'smashes', goal: 3, reward: 60, text: 'SMASH 3 DRONES OR WISPS', single: false },
+  { kind: 'stasis', goal: 2, reward: 50, text: 'EAT 2 STASIS CELLS', single: false },
+  { kind: 'nears', goal: 10, reward: 50, text: 'GET 10 CLOSE CALLS WITH DRONES', single: false },
+  { kind: 'floods', goal: 1, reward: 100, text: 'ESCAPE A SURGE FLOOD', single: false },
   { kind: 'runs', goal: 5, reward: 30, text: 'PLAY 5 RUNS', single: false },
   { kind: 'coins', goal: 10, reward: 50, text: 'PICK UP 10 COINS', single: false },
 ];

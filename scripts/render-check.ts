@@ -40,7 +40,7 @@ const frameOf = (s: GameState, size: number, clock: number, seed: number, more: 
   const p = moverPos(s.player), mid = (v: number, view: number, board: number, eye: number) => (board <= view ? (board - view) / 2 : Math.min(Math.max(v - view * eye, 0), board - view));
   return {
     s, clock, seed, camX: mid((p.x + 0.5) * size, W, s.cols * size, 0.5), camY: mid((p.y + 0.5) * size, H, s.rows * size, s.endless ? 0.62 : 0.5),
-    fx: [], bolt: null, flashA: 0, flashColor: '#fff', viewH: H, zone: 0, tilesVersion: 0, banner: null, score: null, overAge: -1, guide: null, skin: SKINS[0], dark: 0, ...more,
+    fx: [], bolt: null, flashA: 0, flashColor: '#fff', viewH: H, zone: 0, tilesVersion: 0, best: null, banner: null, score: null, overAge: -1, guide: null, skin: SKINS[0], dark: 0, ...more,
   };
 };
 
@@ -148,6 +148,22 @@ for (let seed = 1; seed <= 6; seed++) {
   s.player = { x: px, y: Math.min(py + 1, s.rows - 2), dir: null, t: 0 };
   while (isWall(s, s.player.x, s.player.y) && s.player.x < s.cols - 2) s.player.x++;
   save('pads', createRenderer(Skia, typeface)(frameOf(s, size, py, 3), { w: W, h: H, size, pal: paletteFor(3), rock: true }));
+}
+// close-ups: lasers (each at its own point in the cycle), a flood with the best-height line, and stasis
+{
+  const w = newWorld(4), s = w.s, far = s.endless!.startY - 420;
+  while (s.player.y > far) { s.player.y -= 23; growWorld(w); }
+  const l = s.lasers.filter((n) => n.y > 0).sort((a, b) => a.y - b.y)[Math.floor(s.lasers.length / 2)];
+  const put = (y: number) => { for (let d = 0; d < 20; d++) for (let x = 1; x < s.cols - 1; x++) if (s.tiles[y + d]?.[x] === 'floor') { s.player = { x, y: y + d, dir: null, t: 0 }; return; } };
+  put(l.y - 2);
+  s.laserClock = 3.4 * 1000 - l.y * 0.14 + 3.1;
+  const best = { y: s.player.y - 4, h: 214 }, shot = (name: string, more = {}) => save(name, createRenderer(Skia, typeface)(frameOf(s, size, 9, 9, { best, ...more }), { w: W, h: H, size, pal: paletteFor(4), rock: true }));
+  shot('laser');
+  s.endless!.flood = { y: s.player.y + 5.4, goal: 295, n: 0 };
+  shot('flood');
+  s.endless!.flood = null; s.stasisUntil = s.time + 5; s.pickups[s.player.y][s.player.x] = null;
+  const q = s.pickups[s.player.y - 1].findIndex((p) => p) ; if (q >= 0) s.pickups[s.player.y - 1][q] = 'stasis';
+  shot('stasis');
 }
 // close-up: a Path Beacon trail
 {

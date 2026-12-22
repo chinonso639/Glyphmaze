@@ -1,7 +1,7 @@
 // Endless-mode scoring and hype: points for climbing (multiplied by a combo for climbing
 // again quickly), floating "+points" popups, and big catchphrases at milestones, combos
 // and when you beat your high score. Pure logic; Hype.tsx draws it.
-import type { GameEvent, GameState } from './engine';
+import { FLOOD_CLIMB, type GameEvent, type GameState } from './engine';
 
 export const ROW_POINTS = 10; // per new row of height, times the combo
 export const DOT_POINTS = 2;
@@ -9,6 +9,8 @@ export const COIN_POINTS = 100;
 export const FRUIT_POINTS = 250;
 export const SMASH_POINTS = 50;
 export const BEACON_POINTS = 150;
+export const STASIS_POINTS = 150;
+export const NEAR_POINTS = 25; // brushing past a drone, times the combo
 export const COMBO_WINDOW = 1.8; // seconds to land another climbing slide and keep the chain going
 export const CHAIN_PER_STEP = 3; // climbing slides in a row per +1 multiplier
 export const MAX_COMBO = 10;
@@ -30,6 +32,8 @@ export type Score = {
   pop: number; // clock time the score last jumped
   fruits: number; // Volt Berries eaten this run
   beacons: number; // Path Beacons eaten this run
+  stasis: number; // Stasis Cells eaten this run
+  nears: number; // close calls this run
   smashes: number; // drones and wisps smashed this run
   maxCombo: number;
   popups: Popup[];
@@ -45,19 +49,20 @@ const FRUIT_WORDS = ['IMMORTAL!', 'UNTOUCHABLE!', 'INVINCIBLE!', 'GOD MODE!'];
 export const FRUIT_COLOR = '#c46bff';
 const BEACON_WORDS = ['PATH REVEALED!', 'FOLLOW THE LIGHT!', 'SHOW ME THE WAY!', 'ALL-SEEING!'];
 export const BEACON_COLOR = '#ffe66b';
+const STASIS_WORDS = ['FROZEN!', 'ICE COLD!', 'TIME OUT!', 'ABSOLUTE ZERO!'];
 const COMBO_WORDS: Record<number, string> = { 2: 'NICE!', 3: 'SWEET!', 4: 'ON FIRE!', 6: 'UNSTOPPABLE!', 8: 'INSANE!', 10: 'MAX VOLTAGE!' };
 export const HYPE_LIFE = { 1: 1.0, 2: 1.5, 3: 2.2 } as const;
 
 export function newScore(best: number): Score {
   return {
     score: 0, shown: 0, combo: 1, chain: 0, comboT: -9, lastHeight: 0, slideStartHeight: 0, slideGain: 0,
-    milestone: 0, best, beaten: false, pop: -9, fruits: 0, beacons: 0, smashes: 0, maxCombo: 1, popups: [], hype: null, queue: [],
+    milestone: 0, best, beaten: false, pop: -9, fruits: 0, beacons: 0, stasis: 0, nears: 0, smashes: 0, maxCombo: 1, popups: [], hype: null, queue: [],
   };
 }
 
 export const fmt = (n: number) => Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 
-export type Cue = { sound: 'star' | 'win' | 'power' | 'reveal'; flash: number; shake: number; level: 1 | 2 | 3 };
+export type Cue = { sound: 'star' | 'win' | 'power' | 'reveal' | 'freeze' | 'surge'; flash: number; shake: number; level: 1 | 2 | 3 };
 
 // Call once per frame with this frame's events (before they are cleared).
 // Returns the cues (sound, flash, shake) for anything exciting that happened.
@@ -90,6 +95,21 @@ export function updateScore(sc: Score, s: GameState, events: GameEvent[], clock:
       sc.popups.push({ text: `+${BEACON_POINTS}`, x: ev.x, y: ev.y, t0: clock, color: BEACON_COLOR, big: true });
       sc.queue.unshift({ text: BEACON_WORDS[(sc.beacons - 1) % BEACON_WORDS.length], sub: 'FOLLOW THE ARROWS UP', level: 2 });
       cues.push({ sound: 'reveal', flash: 0.35, shake: 5, level: 2 });
+    } else if (ev.type === 'stasis') {
+      sc.score += STASIS_POINTS; sc.pop = clock; sc.stasis++;
+      sc.popups.push({ text: `+${STASIS_POINTS}`, x: ev.x, y: ev.y, t0: clock, color: '#a8f0ff', big: true });
+      sc.queue.unshift({ text: STASIS_WORDS[(sc.stasis - 1) % STASIS_WORDS.length], sub: `THE SURGE STOPS FOR ${s.stasisTime} SECONDS`, level: 2 });
+      cues.push({ sound: 'freeze', flash: 0.35, shake: 4, level: 2 });
+    } else if (ev.type === 'near') {
+      sc.score += NEAR_POINTS * sc.combo; sc.pop = clock; sc.nears++;
+      sc.popups.push({ text: `CLOSE! +${NEAR_POINTS * sc.combo}`, x: ev.x, y: ev.y - 1, t0: clock, color: '#ff3df2', big: false });
+    } else if (ev.type === 'flood') {
+      sc.queue.unshift({ text: 'SURGE FLOOD!', sub: `CLIMB ${FLOOD_CLIMB} M TO ESCAPE`, level: 3 });
+      cues.push({ sound: 'surge', flash: 0.5, shake: 12, level: 3 });
+    } else if (ev.type === 'escape') {
+      sc.score += (ev.n ?? 0) * 10; sc.pop = clock;
+      sc.queue.unshift({ text: 'ESCAPED!', sub: `+${ev.n} COINS`, level: 3 });
+      cues.push({ sound: 'win', flash: 0.5, shake: 8, level: 3 });
     } else if (ev.type === 'smash') {
       sc.score += SMASH_POINTS * sc.combo; sc.pop = clock; sc.smashes++;
       sc.popups.push({ text: `SMASH +${SMASH_POINTS * sc.combo}`, x: ev.x, y: ev.y, t0: clock, color: FRUIT_COLOR, big: true });

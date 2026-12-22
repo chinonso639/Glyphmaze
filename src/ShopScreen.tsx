@@ -4,7 +4,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Progress } from './storage';
 import { SKINS, Skin, skinLook } from './skins';
-import { Beacon, Berry } from './Board';
+import { Beacon, Berry, Stasis } from './Board';
 import { BEACON_COLOR, FRUIT_COLOR } from './hype';
 import { UPGRADES, UpgradeId, durationAt, levelOf, maxLevel, nextCost } from './upgrades';
 import { C } from './theme';
@@ -35,10 +35,10 @@ export default function ShopScreen({ progress, onBuy, onEquip, onUpgrade, onBack
         <Text style={styles.section}>POWER-UP UPGRADES</Text>
         {(Object.keys(UPGRADES) as UpgradeId[]).map((id) => {
           const u = UPGRADES[id], lv = levelOf(progress.upgrades, id), cost = nextCost(progress.upgrades, id), can = cost !== null && progress.coins >= cost;
-          const color = id === 'fruit' ? FRUIT_COLOR : BEACON_COLOR;
+          const color = id === 'fruit' ? FRUIT_COLOR : id === 'beacon' ? BEACON_COLOR : C.stasis;
           return (
             <View key={id} style={[styles.upgrade, { borderColor: color + '88' }]}>
-              <View style={{ width: 48, height: 48 }}>{id === 'fruit' ? <Berry cx={24} cy={24} size={56} /> : <Beacon cx={24} cy={24} size={56} />}</View>
+              <View style={{ width: 48, height: 48 }}>{id === 'fruit' ? <Berry cx={24} cy={24} size={56} /> : id === 'beacon' ? <Beacon cx={24} cy={24} size={56} /> : <Stasis cx={24} cy={24} size={54} />}</View>
               <View style={{ flex: 1, gap: 4 }}>
                 <Text style={[styles.name, { color }]}>{u.name}</Text>
                 <Text style={styles.upSub}>
@@ -113,7 +113,7 @@ const styles = StyleSheet.create({
   btnText: { fontWeight: '900', letterSpacing: 2, fontSize: 13 },
   section: { width: '100%', textAlign: 'center', color: C.dim, fontSize: 12, fontWeight: '900', letterSpacing: 4, marginTop: 8 },
   upgrade: { width: 314, flexDirection: 'row', alignItems: 'center', gap: 12, borderWidth: 2, backgroundColor: C.panel, padding: 12 },
-  upSub: { color: C.text, fontSize: 11, fontWeight: '800', letterSpacing: 1.5 },
+  upSub: { color: C.text, fontSize: 11, fontWeight: '800', letterSpacing: 0.5 },
   pip: { width: 22, height: 7, borderWidth: 1.5, borderColor: '#2a3a4a' },
   hint: { color: C.dim, fontSize: 10, fontWeight: '800', letterSpacing: 2, textAlign: 'center', marginTop: 16, maxWidth: 320 },
 });

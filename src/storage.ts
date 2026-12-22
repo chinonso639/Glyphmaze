@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { MissionState } from './missions';
+import type { Totals } from './awards';
 import type { Upgrades } from './upgrades';
 
 export type Progress = {
@@ -11,6 +12,10 @@ export type Progress = {
   owned?: string[]; // skins bought
   missions?: MissionState; // today's daily missions
   runs?: number;
+  calm?: boolean; // reduce flashing (default off)
+  totals?: Totals; // lifetime totals, for awards
+  awards?: string[]; // awards claimed
+  daily?: { day: string; score: number; height: number; tries: number }; // today's Daily Climb
   upgrades?: Upgrades; // power-up levels bought
 };
 const KEY = 'glyph-dash-progress-v1';
